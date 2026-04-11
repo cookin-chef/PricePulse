@@ -1,290 +1,340 @@
 /**
- * Subscribe screen — email input + push notification toggle
+ * Interests screen — pick sectors to track (no email / account needed)
  */
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   Switch,
   Alert,
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
 } from "react-native";
-import { useState } from "react";
-import { subscribe as subscribeApi } from "@/lib/api";
-import { registerForPushNotifications } from "@/lib/notifications";
-import { BUCKET_LABELS } from "@pricepulse/shared";
+import { useState, useEffect } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { INTEREST_CATEGORIES } from "@pricepulse/shared";
+import type { InterestCategory } from "@pricepulse/shared";
+import { registerForPushNotifications } from "@/lib/notifications";
 
-const BUCKET_DESCRIPTIONS: Record<number, string> = {
-  1: "Canaccord, Needham, H.C. Wainwright, B. Riley, Lake Street",
-  2: "Piper Sandler, Stifel, Raymond James, Oppenheimer, William Blair",
-  3: "Jefferies, TD Cowen, RBC Capital, Truist, Baird",
-};
+const INTERESTS_KEY = "pp_interests";
 
-export default function SubscribeScreen() {
-  const [email, setEmail] = useState("");
-  const [buckets, setBuckets] = useState<number[]>([1, 2, 3]);
-  const [pushEnabled, setPushEnabled] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [subscribed, setSubscribed] = useState(false);
+function CategoryCard({
+  cat,
+  selected,
+  onToggle,
+}: {
+  cat: InterestCategory;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[
+        styles.card,
+        selected && { borderColor: cat.color + "60", backgroundColor: cat.color + "0D" },
+      ]}
+      onPress={onToggle}
+      activeOpacity={0.75}
+    >
+      {/* Icon circle */}
+      <View
+        style={[
+          styles.iconCircle,
+          { backgroundColor: cat.color + "18", borderColor: cat.color + "30" },
+        ]}
+      >
+        <Text style={styles.iconEmoji}>{cat.emoji}</Text>
+      </View>
 
-  function toggleBucket(b: number) {
-    setBuckets((prev) =>
-      prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b].sort()
-    );
-  }
+      {/* Label */}
+      <Text
+        style={[styles.cardLabel, selected && { color: "#F1F5F9" }]}
+        numberOfLines={2}
+      >
+        {cat.label}
+      </Text>
 
-  async function handleSubscribe() {
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      Alert.alert("Invalid email", "Please enter a valid email address.");
-      return;
-    }
-    if (buckets.length === 0) {
-      Alert.alert("No buckets selected", "Please select at least one market cap bucket.");
-      return;
-    }
-
-    setLoading(true);
-    let pushToken: string | undefined;
-
-    if (pushEnabled) {
-      const token = await registerForPushNotifications();
-      if (token) {
-        pushToken = token;
-        await AsyncStorage.setItem("push_token", token);
-      }
-    }
-
-    try {
-      const result = await subscribeApi(email, buckets, pushToken);
-      if (result.success) {
-        await AsyncStorage.setItem("subscribed_email", email);
-        await AsyncStorage.setItem("subscribed_buckets", JSON.stringify(buckets));
-        setSubscribed(true);
-      } else {
-        Alert.alert("Error", result.message);
-      }
-    } catch {
-      Alert.alert("Error", "Network error. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  if (subscribed) {
-    return (
-      <View style={styles.successContainer}>
-        <View style={styles.checkCircle}>
+      {/* Check */}
+      {selected && (
+        <View style={[styles.checkBadge, { backgroundColor: cat.color }]}>
           <Text style={styles.checkMark}>✓</Text>
         </View>
-        <Text style={styles.successTitle}>You're subscribed!</Text>
-        <Text style={styles.successSubtitle}>
-          Your first digest arrives tomorrow at{"\n"}7:00 AM ET.
-        </Text>
-      </View>
-    );
+      )}
+    </TouchableOpacity>
+  );
+}
+
+export default function InterestsScreen() {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  // Load saved interests
+  useEffect(() => {
+    async function load() {
+      try {
+        const stored = await AsyncStorage.getItem(INTERESTS_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored) as string[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSelected(new Set(parsed));
+            setSaved(true);
+          }
+        }
+        const push = await AsyncStorage.getItem("push_token");
+        if (push) setPushEnabled(true);
+      } catch {
+        // ignore
+      }
+    }
+    load();
+  }, []);
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+    setSaved(false);
   }
 
+  function selectAll() {
+    setSelected(new Set(INTEREST_CATEGORIES.map((c) => c.id)));
+    setSaved(false);
+  }
+
+  async function togglePush(enabled: boolean) {
+    if (enabled) {
+      const token = await registerForPushNotifications();
+      if (!token) {
+        Alert.alert(
+          "Permission denied",
+          "Go to Settings > PricePulse to enable notifications."
+        );
+        return;
+      }
+      await AsyncStorage.setItem("push_token", token);
+      setPushEnabled(true);
+    } else {
+      await AsyncStorage.removeItem("push_token");
+      setPushEnabled(false);
+    }
+  }
+
+  async function handleSave() {
+    if (selected.size === 0) {
+      Alert.alert("Select at least one sector", "Pick what you want to track.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await AsyncStorage.setItem(
+        INTERESTS_KEY,
+        JSON.stringify(Array.from(selected))
+      );
+      setSaved(true);
+    } catch {
+      Alert.alert("Error", "Could not save. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const count = selected.size;
+
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Subscribe</Text>
+      {/* Header */}
+      <View style={styles.header}>
+        <Text style={styles.title}>Your Interests</Text>
         <Text style={styles.subtitle}>
-          Get a daily 7 AM digest of analyst price target raises.
+          Pick the sectors you want to track. We&apos;ll filter PT raises to
+          match — no account needed.
         </Text>
+      </View>
 
-        {/* Email */}
-        <Text style={styles.label}>Email address</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="you@example.com"
-          placeholderTextColor="#475569"
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-
-        {/* Buckets */}
-        <Text style={styles.label}>Market cap buckets</Text>
-        {([1, 2, 3] as const).map((b) => {
-          const selected = buckets.includes(b);
-          return (
-            <TouchableOpacity
-              key={b}
-              style={[styles.bucketRow, selected && styles.bucketRowSelected]}
-              onPress={() => toggleBucket(b)}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
-                {selected && <Text style={styles.checkboxCheck}>✓</Text>}
-              </View>
-              <View style={styles.bucketText}>
-                <Text style={styles.bucketLabel}>{BUCKET_LABELS[b]}</Text>
-                <Text style={styles.bucketDesc}>{BUCKET_DESCRIPTIONS[b]}</Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-
-        {/* Push notifications */}
-        <View style={styles.pushRow}>
-          <View>
-            <Text style={styles.pushLabel}>Push notifications</Text>
-            <Text style={styles.pushDesc}>Get notified when your digest is ready</Text>
-          </View>
-          <Switch
-            value={pushEnabled}
-            onValueChange={setPushEnabled}
-            trackColor={{ false: "#334155", true: "#22C55E88" }}
-            thumbColor={pushEnabled ? "#22C55E" : "#64748B"}
-          />
-        </View>
-
-        {/* Submit */}
-        <TouchableOpacity
-          style={[styles.button, loading && styles.buttonLoading]}
-          onPress={handleSubscribe}
-          disabled={loading}
-          activeOpacity={0.85}
-        >
-          {loading ? (
-            <ActivityIndicator color="#0F172A" />
-          ) : (
-            <Text style={styles.buttonText}>Get daily PT raises →</Text>
-          )}
+      {/* Select all + count */}
+      <View style={styles.countRow}>
+        <Text style={styles.countText}>
+          {count === 0 ? "None selected" : `${count} selected`}
+        </Text>
+        <TouchableOpacity onPress={selectAll}>
+          <Text style={styles.selectAll}>Select all</Text>
         </TouchableOpacity>
+      </View>
 
-        <Text style={styles.disclaimer}>
-          Free forever. No spam. Unsubscribe anytime.
-        </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      {/* Category grid */}
+      <View style={styles.grid}>
+        {INTEREST_CATEGORIES.map((cat) => (
+          <CategoryCard
+            key={cat.id}
+            cat={cat}
+            selected={selected.has(cat.id)}
+            onToggle={() => toggle(cat.id)}
+          />
+        ))}
+      </View>
+
+      {/* Push notifications toggle */}
+      <View style={styles.pushRow}>
+        <View style={styles.pushLeft}>
+          <Text style={styles.pushLabel}>Push notifications</Text>
+          <Text style={styles.pushSub}>Alert when morning digest is ready</Text>
+        </View>
+        <Switch
+          value={pushEnabled}
+          onValueChange={togglePush}
+          trackColor={{ false: "#334155", true: "#22C55E66" }}
+          thumbColor={pushEnabled ? "#22C55E" : "#64748B"}
+        />
+      </View>
+
+      {/* Save button */}
+      <TouchableOpacity
+        style={[
+          styles.saveButton,
+          count === 0 && styles.saveButtonDisabled,
+          saved && styles.saveButtonSaved,
+        ]}
+        onPress={handleSave}
+        disabled={count === 0 || saving}
+        activeOpacity={0.85}
+      >
+        {saving ? (
+          <ActivityIndicator color="#0F172A" />
+        ) : (
+          <Text style={styles.saveButtonText}>
+            {saved
+              ? "✓ Interests saved"
+              : count === 0
+              ? "Pick at least one sector"
+              : `Save ${count} interest${count !== 1 ? "s" : ""}`}
+          </Text>
+        )}
+      </TouchableOpacity>
+
+      <Text style={styles.disclaimer}>
+        No account, no email, no personal data collected.
+      </Text>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#0F172A" },
   content: { padding: 20, paddingBottom: 48 },
-  title: { color: "#F1F5F9", fontSize: 24, fontWeight: "800", marginBottom: 8 },
-  subtitle: { color: "#94A3B8", fontSize: 14, lineHeight: 20, marginBottom: 28 },
-  label: {
-    color: "#94A3B8",
-    fontSize: 12,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-    marginBottom: 10,
-  },
-  input: {
-    backgroundColor: "#1E293B",
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#334155",
+  header: { marginBottom: 20 },
+  title: {
     color: "#F1F5F9",
-    fontSize: 15,
-    padding: 14,
+    fontSize: 26,
+    fontWeight: "800",
+    letterSpacing: -0.5,
+    marginBottom: 8,
+  },
+  subtitle: {
+    color: "#94A3B8",
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  countRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  countText: { color: "#64748B", fontSize: 13 },
+  selectAll: { color: "#22C55E", fontSize: 13, fontWeight: "600" },
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
     marginBottom: 24,
   },
-  bucketRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
+  card: {
+    width: "47%",
     backgroundColor: "#1E293B",
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: "#334155",
     padding: 14,
-    marginBottom: 10,
+    gap: 10,
+    position: "relative",
   },
-  bucketRowSelected: {
-    borderColor: "#22C55E44",
-    backgroundColor: "#22C55E08",
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: "#475569",
+  iconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 1,
   },
-  checkboxSelected: {
-    backgroundColor: "#22C55E",
-    borderColor: "#22C55E",
+  iconEmoji: { fontSize: 20 },
+  cardLabel: {
+    color: "#94A3B8",
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 18,
   },
-  checkboxCheck: { color: "#0F172A", fontSize: 12, fontWeight: "700" },
-  bucketText: { flex: 1 },
-  bucketLabel: { color: "#E2E8F0", fontSize: 14, fontWeight: "600" },
-  bucketDesc: { color: "#64748B", fontSize: 11, marginTop: 2, lineHeight: 16 },
+  checkBadge: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkMark: { color: "#0F172A", fontSize: 11, fontWeight: "700" },
   pushRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: "#1E293B",
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: "#334155",
     padding: 14,
-    marginBottom: 24,
-    marginTop: 8,
-  },
-  pushLabel: { color: "#E2E8F0", fontSize: 14, fontWeight: "600" },
-  pushDesc: { color: "#64748B", fontSize: 11, marginTop: 2 },
-  button: {
-    backgroundColor: "#22C55E",
-    borderRadius: 10,
-    padding: 16,
-    alignItems: "center",
-    marginBottom: 14,
-  },
-  buttonLoading: { opacity: 0.7 },
-  buttonText: { color: "#0F172A", fontSize: 15, fontWeight: "700" },
-  disclaimer: { color: "#475569", fontSize: 12, textAlign: "center" },
-  successContainer: {
-    flex: 1,
-    backgroundColor: "#0F172A",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 32,
-  },
-  checkCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: "#22C55E11",
-    borderWidth: 1.5,
-    borderColor: "#22C55E33",
-    alignItems: "center",
-    justifyContent: "center",
     marginBottom: 20,
   },
-  checkMark: { color: "#22C55E", fontSize: 28, fontWeight: "700" },
-  successTitle: {
-    color: "#F1F5F9",
-    fontSize: 24,
-    fontWeight: "800",
-    marginBottom: 10,
+  pushLeft: { flex: 1 },
+  pushLabel: { color: "#E2E8F0", fontSize: 14, fontWeight: "600" },
+  pushSub: { color: "#64748B", fontSize: 11, marginTop: 2 },
+  saveButton: {
+    backgroundColor: "#22C55E",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    marginBottom: 12,
   },
-  successSubtitle: {
-    color: "#94A3B8",
+  saveButtonDisabled: {
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+  },
+  saveButtonSaved: {
+    backgroundColor: "#166534",
+  },
+  saveButtonText: {
+    color: "#0F172A",
     fontSize: 15,
-    lineHeight: 22,
+    fontWeight: "700",
+  },
+  disclaimer: {
+    color: "#475569",
+    fontSize: 12,
     textAlign: "center",
   },
 });

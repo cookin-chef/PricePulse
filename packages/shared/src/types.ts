@@ -22,9 +22,159 @@ export interface PTRaise {
   rating: string;
   market_cap_b: number;
   bucket: 1 | 2 | 3;
+  sector: string | null;
+  tags: string[];
   date: string;
   source_url: string;
   created_at: string;
+}
+
+// ─── Interest categories ─────────────────────────────────────────────────────
+
+export interface InterestCategory {
+  id: string;
+  label: string;
+  emoji: string;
+  /** accent hex (used for card border/bg tint) */
+  color: string;
+  /** Yahoo Finance / FMP sector names that map to this category */
+  sectors: string[];
+  /** Additional keyword matches against company_name */
+  keywords: string[];
+}
+
+export const INTEREST_CATEGORIES: InterestCategory[] = [
+  {
+    id: "ai",
+    label: "Artificial Intelligence",
+    emoji: "🤖",
+    color: "#6366F1",
+    sectors: ["Technology"],
+    keywords: ["artificial intelligence", "AI", "machine learning", "LLM", "generative"],
+  },
+  {
+    id: "ai-infra",
+    label: "AI Infrastructure",
+    emoji: "⚡",
+    color: "#F59E0B",
+    sectors: ["Technology"],
+    keywords: ["data center", "GPU", "NVIDIA", "cloud infrastructure", "HPC", "inference"],
+  },
+  {
+    id: "healthcare",
+    label: "Healthcare",
+    emoji: "🏥",
+    color: "#EF4444",
+    sectors: ["Healthcare", "Health Care"],
+    keywords: ["hospital", "medical device", "diagnostic", "health system"],
+  },
+  {
+    id: "biotech",
+    label: "Biotech & Pharma",
+    emoji: "🧬",
+    color: "#8B5CF6",
+    sectors: ["Biotechnology", "Pharmaceuticals"],
+    keywords: ["biotech", "biopharmaceutical", "genomic", "gene therapy", "clinical"],
+  },
+  {
+    id: "space",
+    label: "Space & Aerospace",
+    emoji: "🚀",
+    color: "#64748B",
+    sectors: ["Aerospace", "Defense"],
+    keywords: ["space", "satellite", "launch", "rocket", "orbital"],
+  },
+  {
+    id: "energy",
+    label: "Energy & Oil",
+    emoji: "🛢️",
+    color: "#92400E",
+    sectors: ["Energy", "Oil & Gas"],
+    keywords: ["energy", "oil", "gas", "petroleum", "upstream", "midstream", "LNG"],
+  },
+  {
+    id: "clean-energy",
+    label: "Clean Energy",
+    emoji: "☀️",
+    color: "#22C55E",
+    sectors: ["Utilities", "Renewable Energy"],
+    keywords: ["solar", "wind", "renewable", "EV", "battery", "hydrogen", "clean energy"],
+  },
+  {
+    id: "defense",
+    label: "Defense",
+    emoji: "🛡️",
+    color: "#94A3B8",
+    sectors: ["Defense", "Aerospace & Defense"],
+    keywords: ["defense", "military", "government contract", "missile", "radar"],
+  },
+  {
+    id: "drone",
+    label: "Drones & Robotics",
+    emoji: "🚁",
+    color: "#06B6D4",
+    sectors: ["Industrials", "Technology"],
+    keywords: ["drone", "UAV", "unmanned", "robotics", "autonomous", "automation"],
+  },
+  {
+    id: "semiconductors",
+    label: "Semiconductors",
+    emoji: "💾",
+    color: "#F97316",
+    sectors: ["Semiconductors", "Technology"],
+    keywords: ["semiconductor", "chip", "wafer", "fab", "foundry", "DRAM", "flash"],
+  },
+  {
+    id: "cloud",
+    label: "Cloud & SaaS",
+    emoji: "☁️",
+    color: "#3B82F6",
+    sectors: ["Software", "Technology"],
+    keywords: ["cloud", "SaaS", "software platform", "subscription software"],
+  },
+  {
+    id: "cybersecurity",
+    label: "Cybersecurity",
+    emoji: "🔐",
+    color: "#EC4899",
+    sectors: ["Technology", "Software"],
+    keywords: ["cybersecurity", "security platform", "threat detection", "endpoint", "SIEM", "XDR"],
+  },
+  {
+    id: "fintech",
+    label: "Fintech",
+    emoji: "💳",
+    color: "#10B981",
+    sectors: ["Financial Services", "Technology"],
+    keywords: ["fintech", "payments", "digital banking", "neobank", "insurtech", "lending"],
+  },
+  {
+    id: "ecommerce",
+    label: "E-Commerce & Retail",
+    emoji: "🛒",
+    color: "#F59E0B",
+    sectors: ["Consumer Cyclical", "Retail"],
+    keywords: ["e-commerce", "marketplace", "retail tech", "DTC", "direct-to-consumer"],
+  },
+];
+
+/** Returns matching interest category IDs for a given pt_raise's sector + company name */
+export function getTagsForRaise(
+  sector: string | null,
+  companyName: string
+): string[] {
+  const name = companyName.toLowerCase();
+  const sec = (sector ?? "").toLowerCase();
+
+  return INTEREST_CATEGORIES.filter((cat) => {
+    const sectorMatch = cat.sectors.some((s) =>
+      sec.includes(s.toLowerCase())
+    );
+    const keywordMatch = cat.keywords.some((kw) =>
+      name.includes(kw.toLowerCase())
+    );
+    return sectorMatch || keywordMatch;
+  }).map((cat) => cat.id);
 }
 
 export interface DigestLog {

@@ -10,6 +10,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // ── Brand tokens ──────────────────────────────
+        brand: {
+          navy: "#0F172A",
+          green: "#22C55E",
+          greenLight: "#F0FDF4",
+        },
+        // ── Palette aliases ───────────────────────────
         navy: {
           950: "#050D1A",
           900: "#0F172A",

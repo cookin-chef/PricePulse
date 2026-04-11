@@ -8,7 +8,7 @@
  * or Yahoo Finance quote endpoint (free, no key needed).
  */
 
-import { getBucketForMarketCap, BUCKET_FIRMS } from "@pricepulse/shared";
+import { getBucketForMarketCap, BUCKET_FIRMS, getTagsForRaise } from "@pricepulse/shared";
 import type { PTRaise } from "@pricepulse/shared";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -24,18 +24,31 @@ interface RawRaise {
   source_url: string;
 }
 
-// ─── Market cap lookup ───────────────────────────────────────────────────────
+// ─── Market cap + sector lookup ──────────────────────────────────────────────
 
-async function getMarketCapBillions(ticker: string): Promise<number | null> {
-  // Try FMP first (more reliable)
+interface ProfileData {
+  marketCapB: number | null;
+  sector: string | null;
+}
+
+async function getProfile(ticker: string): Promise<ProfileData> {
+  // Try FMP first (returns both market cap + sector)
   if (process.env.FMP_API_KEY) {
     try {
       const url = `https://financialmodelingprep.com/api/v3/profile/${ticker}?apikey=${process.env.FMP_API_KEY}`;
       const res = await fetch(url, { next: { revalidate: 3600 } });
       if (res.ok) {
-        const data = (await res.json()) as Array<{ mktCap?: number }>;
-        if (data[0]?.mktCap) {
-          return data[0].mktCap / 1e9;
+        const data = (await res.json()) as Array<{
+          mktCap?: number;
+          sector?: string;
+          industry?: string;
+        }>;
+        const profile = data[0];
+        if (profile?.mktCap) {
+          return {
+            marketCapB: profile.mktCap / 1e9,
+            sector: profile.sector ?? profile.industry ?? null,
+          };
         }
       }
     } catch {
@@ -43,7 +56,7 @@ async function getMarketCapBillions(ticker: string): Promise<number | null> {
     }
   }
 
-  // Yahoo Finance (free, no key)
+  // Yahoo Finance (free, no key — returns market cap only)
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`;
     const res = await fetch(url, {
@@ -59,13 +72,13 @@ async function getMarketCapBillions(ticker: string): Promise<number | null> {
         };
       };
       const cap = json?.chart?.result?.[0]?.meta?.marketCap;
-      if (cap) return cap / 1e9;
+      if (cap) return { marketCapB: cap / 1e9, sector: null };
     }
   } catch {
     // ignore
   }
 
-  return null;
+  return { marketCapB: null, sector: null };
 }
 
 // ─── Gurufocus scraper ───────────────────────────────────────────────────────
@@ -295,16 +308,17 @@ export async function scrapeRaises(dateStr: string): Promise<ScrapeResult> {
     return true;
   });
 
-  // Enrich with market cap and assign bucket
+  // Enrich with market cap, sector, tags — and assign bucket
   const enriched = await Promise.allSettled(
     rawRaises.map(async (r): Promise<Omit<PTRaise, "id" | "created_at"> | null> => {
-      const marketCapB = await getMarketCapBillions(r.ticker);
+      const { marketCapB, sector } = await getProfile(r.ticker);
       if (marketCapB === null) return null;
 
       const bucket = getBucketForMarketCap(marketCapB);
       if (bucket === null) return null; // >$10B, out of scope
 
       const pct_change = ((r.new_pt - r.old_pt) / r.old_pt) * 100;
+      const tags = getTagsForRaise(sector, r.company_name);
 
       return {
         ticker: r.ticker,
@@ -317,6 +331,8 @@ export async function scrapeRaises(dateStr: string): Promise<ScrapeResult> {
         rating: r.rating,
         market_cap_b: Math.round(marketCapB * 100) / 100,
         bucket,
+        sector,
+        tags,
         date: dateStr,
         source_url: r.source_url,
       };

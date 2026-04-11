@@ -8,21 +8,28 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "PricePulse — Daily Analyst Price Target Raises",
+  title: "PricePulse — Analyst Price Target Raises",
   description:
-    "Never miss an analyst upgrade again. Get a daily 7 AM digest of price target raises from top firms, organized by market cap.",
+    "Track analyst price target raises filtered by your interests. AI, biotech, clean energy, semiconductors and more — no account needed.",
   keywords: [
     "analyst price targets",
     "stock upgrades",
     "equity research",
     "price target raises",
     "Wall Street alerts",
+    "AI stocks",
+    "biotech raises",
   ],
+  icons: {
+    icon: "/logo-icon.svg",
+    apple: "/logo-icon.svg",
+  },
   openGraph: {
-    title: "PricePulse — Daily Analyst Price Target Raises",
+    title: "PricePulse — Analyst Price Target Raises",
     description:
-      "Never miss an analyst upgrade again. Daily digest of PT raises from top firms.",
+      "Track analyst PT raises by interest sector. No account, no email, no noise.",
     type: "website",
+    images: ["/logo-full.svg"],
   },
 };
 

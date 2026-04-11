@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import Link from "next/link";
+import Image from "next/image";
 import { Badge } from "@/components/ui/badge";
 import type { DigestLog } from "@pricepulse/shared";
 
@@ -23,12 +24,12 @@ export default async function ArchivePage() {
 
   return (
     <div className="min-h-screen bg-navy-900">
-      <nav className="border-b border-border/50 px-6 py-4">
+      <nav className="border-b border-border/60 bg-navy-900/90 px-6 py-3">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <Link href="/" className="text-green-500 font-bold text-xl">
-            PricePulse
+          <Link href="/">
+            <Image src="/logo-horizontal.svg" alt="PricePulse" width={152} height={30} />
           </Link>
-          <span className="text-slate-500 text-sm">Digest Archive</span>
+          <span className="text-slate-500 text-sm">Archive</span>
         </div>
       </nav>
 

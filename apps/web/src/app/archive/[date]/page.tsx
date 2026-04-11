@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import Link from "next/link";
+import Image from "next/image";
 import { Badge } from "@/components/ui/badge";
 import { notFound } from "next/navigation";
 import { BUCKET_LABELS } from "@pricepulse/shared";
@@ -62,12 +63,14 @@ export default async function ArchiveDatePage({
 
   return (
     <div className="min-h-screen bg-navy-900">
-      <nav className="border-b border-border/50 px-6 py-4">
+      <nav className="border-b border-border/60 bg-navy-900/90 px-6 py-3">
         <div className="max-w-4xl mx-auto flex items-center gap-3">
-          <Link href="/" className="text-green-500 font-bold text-xl">PricePulse</Link>
-          <span className="text-slate-600">/</span>
+          <Link href="/">
+            <Image src="/logo-horizontal.svg" alt="PricePulse" width={140} height={28} />
+          </Link>
+          <span className="text-slate-600 text-sm">/</span>
           <Link href="/archive" className="text-slate-400 text-sm hover:text-slate-200">Archive</Link>
-          <span className="text-slate-600">/</span>
+          <span className="text-slate-600 text-sm">/</span>
           <span className="text-slate-300 text-sm">{date}</span>
         </div>
       </nav>

@@ -38,6 +38,17 @@
 }
 
 @layer utilities {
+  /* ── Brand shortcuts ─────────────────────────── */
+  .text-brand-green  { color: #22C55E; }
+  .bg-brand-green    { background-color: #22C55E; }
+  .border-brand-green { border-color: #22C55E; }
+  .bg-brand-navy     { background-color: #0F172A; }
+  .bg-brand-greenLight { background-color: #F0FDF4; }
+
+  /* Opacity variants used for tinted backgrounds */
+  .bg-brand-green\/8  { background-color: rgba(34,197,94,0.08); }
+  .bg-brand-green\/14 { background-color: rgba(34,197,94,0.14); }
+
   .text-gradient {
     background: linear-gradient(135deg, #22c55e 0%, #4ade80 50%, #86efac 100%);
     -webkit-background-clip: text;
