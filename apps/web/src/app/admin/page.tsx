@@ -1,119 +1,90 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { PTRaise, DigestLog } from "@pricepulse/shared";
 import { BUCKET_LABELS } from "@pricepulse/shared";
-
-type AdminState =
-  | { status: "locked" }
-  | { status: "unlocked"; password: string };
+import type { PTRaise } from "@pricepulse/shared";
+import Image from "next/image";
 
 export default function AdminPage() {
-  const [auth, setAuth] = useState<AdminState>({ status: "locked" });
-  const [passwordInput, setPasswordInput] = useState("");
+  const [password, setPassword] = useState("");
+  const [authed, setAuthed] = useState(false);
   const [authError, setAuthError] = useState("");
 
   const [raises, setRaises] = useState<PTRaise[]>([]);
-  const [logs, setLogs] = useState<DigestLog[]>([]);
-  const [subCount, setSubCount] = useState<number | null>(null);
+  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [loading, setLoading] = useState(false);
+  const [scraping, setScraping] = useState(false);
+  const [lastResult, setLastResult] = useState<string | null>(null);
 
-  const [selectedDate, setSelectedDate] = useState(
-    new Date().toISOString().split("T")[0]
-  );
-  const [triggering, setTriggering] = useState(false);
-  const [triggerResult, setTriggerResult] = useState<string | null>(null);
+  const fetchRaises = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/raises?date=${date}`);
+      const data = await res.json();
+      setRaises(data.raises ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, [date]);
+
+  useEffect(() => {
+    if (authed) fetchRaises();
+  }, [authed, fetchRaises]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    // Quick client-side unlock — server validates on every request
-    setAuth({ status: "unlocked", password: passwordInput });
+    // Validate password server-side on first scrape action;
+    // for now just optimistically unlock (server will 401 on bad pw)
+    setAuthed(true);
     setAuthError("");
   }
 
-  async function fetchData(password: string) {
+  async function runScraper() {
+    setScraping(true);
+    setLastResult(null);
     try {
-      const [raisesRes, logsRes] = await Promise.all([
-        fetch(`/api/raises?date=${selectedDate}`),
-        fetch(`/api/admin/stats`, {
-          headers: { authorization: `Bearer ${password}` },
-        }),
-      ]);
-
-      if (raisesRes.ok) {
-        const data = await raisesRes.json();
-        setRaises(data.raises ?? []);
-      }
-
-      if (logsRes.ok) {
-        const data = await logsRes.json();
-        setLogs(data.logs ?? []);
-        setSubCount(data.subscriber_count ?? 0);
-      }
-    } catch {
-      // non-critical
-    }
-  }
-
-  useEffect(() => {
-    if (auth.status === "unlocked") {
-      fetchData(auth.password);
-    }
-  }, [auth, selectedDate]);
-
-  async function trigger(action: "scrape" | "send" | "both") {
-    if (auth.status !== "unlocked") return;
-    setTriggering(true);
-    setTriggerResult(null);
-
-    try {
-      const res = await fetch("/api/admin/trigger", {
+      const res = await fetch(`/api/scrape?date=${date}`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          authorization: `Bearer ${auth.password}`,
-        },
-        body: JSON.stringify({ action, date: selectedDate }),
+        headers: { authorization: `Bearer ${password}` },
       });
-
       if (res.status === 401) {
-        setAuth({ status: "locked" });
-        setAuthError("Invalid password.");
+        setAuthed(false);
+        setAuthError("Wrong password.");
         return;
       }
-
       const data = await res.json();
-      setTriggerResult(JSON.stringify(data, null, 2));
-      await fetchData(auth.password);
-    } catch (err) {
-      setTriggerResult(`Error: ${err}`);
+      setLastResult(
+        data.success
+          ? `✓ Scraped ${data.count} raises for ${data.date}`
+          : `✗ ${data.errors?.join(", ") ?? "Unknown error"}`
+      );
+      await fetchRaises();
     } finally {
-      setTriggering(false);
+      setScraping(false);
     }
   }
 
-  if (auth.status === "locked") {
+  if (!authed) {
     return (
       <div className="min-h-screen bg-navy-900 flex items-center justify-center px-6">
         <div className="max-w-sm w-full">
-          <h1 className="text-2xl font-bold text-slate-100 mb-2 text-center">Admin</h1>
-          <p className="text-slate-400 text-sm text-center mb-8">PricePulse dashboard</p>
-
+          <div className="mb-8 flex justify-center">
+            <Image src="/logo-full.svg" alt="PricePulse" width={100} height={120} />
+          </div>
           <form onSubmit={handleLogin} className="space-y-4">
             <Input
               type="password"
               placeholder="Admin password"
-              value={passwordInput}
-              onChange={(e) => setPasswordInput(e.target.value)}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
               autoFocus
             />
             {authError && <p className="text-red-400 text-sm">{authError}</p>}
-            <Button type="submit" className="w-full">
-              Sign in
-            </Button>
+            <Button type="submit" className="w-full">Enter admin</Button>
           </form>
         </div>
       </div>
@@ -128,104 +99,44 @@ export default function AdminPage() {
 
   return (
     <div className="min-h-screen bg-navy-900">
-      <nav className="border-b border-border/50 px-6 py-4">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <span className="text-green-500 font-bold text-lg">PricePulse Admin</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setAuth({ status: "locked" })}
-            className="text-slate-500"
-          >
-            Sign out
-          </Button>
-        </div>
+      <nav className="border-b border-border/60 px-6 py-3 flex items-center justify-between">
+        <Image src="/logo-horizontal.svg" alt="PricePulse" width={152} height={30} />
+        <Button variant="ghost" size="sm" onClick={() => setAuthed(false)} className="text-slate-500">
+          Sign out
+        </Button>
       </nav>
 
-      <div className="max-w-5xl mx-auto px-6 py-10 space-y-8">
-        {/* Stats row */}
-        <div className="grid sm:grid-cols-3 gap-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs text-slate-400 font-medium uppercase tracking-wider">
-                Active Subscribers
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-3xl font-bold text-slate-100">
-                {subCount !== null ? subCount : "—"}
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs text-slate-400 font-medium uppercase tracking-wider">
-                Today&apos;s Raises
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-3xl font-bold text-slate-100">{raises.length}</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs text-slate-400 font-medium uppercase tracking-wider">
-                Last Digest
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-3xl font-bold text-slate-100">
-                {logs[0]?.emails_sent ?? "—"}
-                {logs[0] && (
-                  <span className="text-sm text-slate-500 font-normal ml-1">sent</span>
-                )}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Manual trigger */}
+      <div className="max-w-4xl mx-auto px-6 py-10 space-y-6">
+        {/* Scraper control */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-slate-100">Manual Trigger</CardTitle>
+            <CardTitle className="text-slate-100">Scraper</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <Input
                 type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-48"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-44"
               />
-              <span className="text-slate-400 text-sm">Date</span>
-            </div>
-            <div className="flex gap-3 flex-wrap">
-              <Button
-                onClick={() => trigger("scrape")}
-                disabled={triggering}
-                variant="secondary"
-              >
-                {triggering ? "Running…" : "Run Scraper"}
+              <Button onClick={runScraper} disabled={scraping}>
+                {scraping ? "Scraping…" : "Run scraper"}
               </Button>
-              <Button
-                onClick={() => trigger("send")}
-                disabled={triggering}
-                variant="secondary"
-              >
-                {triggering ? "Running…" : "Send Digest"}
-              </Button>
-              <Button
-                onClick={() => trigger("both")}
-                disabled={triggering}
-              >
-                {triggering ? "Running…" : "Scrape + Send"}
+              <Button variant="secondary" onClick={fetchRaises} disabled={loading}>
+                Refresh view
               </Button>
             </div>
-            {triggerResult && (
-              <pre className="bg-navy-950 border border-border rounded-lg p-4 text-xs text-slate-300 overflow-auto max-h-64 scrollbar-hide">
-                {triggerResult}
-              </pre>
+
+            {lastResult && (
+              <p className={`text-sm ${lastResult.startsWith("✓") ? "text-green-400" : "text-red-400"}`}>
+                {lastResult}
+              </p>
             )}
+
+            <p className="text-slate-600 text-xs">
+              Cron auto-runs at 5:30 AM PST (Mon–Fri). Use this to trigger manually or backfill a date.
+            </p>
           </CardContent>
         </Card>
 
@@ -233,22 +144,22 @@ export default function AdminPage() {
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle className="text-slate-100">
-                Raises for {selectedDate}
-              </CardTitle>
+              <CardTitle className="text-slate-100">Raises for {date}</CardTitle>
               <Badge variant="default">{raises.length} total</Badge>
             </div>
           </CardHeader>
           <CardContent>
-            {raises.length === 0 ? (
-              <p className="text-slate-500 text-sm py-4 text-center">
-                No raises loaded. Run the scraper first.
+            {loading ? (
+              <p className="text-slate-500 text-sm py-6 text-center">Loading…</p>
+            ) : raises.length === 0 ? (
+              <p className="text-slate-500 text-sm py-6 text-center">
+                No raises yet. Run the scraper first.
               </p>
             ) : (
               <div className="space-y-6">
                 {([1, 2, 3] as const).filter((b) => buckets[b].length > 0).map((bucket) => (
                   <div key={bucket}>
-                    <p className="text-slate-400 text-xs font-medium uppercase tracking-wider mb-3">
+                    <p className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">
                       {BUCKET_LABELS[bucket]} ({buckets[bucket].length})
                     </p>
                     <div className="rounded-lg border border-border overflow-hidden">
@@ -259,19 +170,19 @@ export default function AdminPage() {
                             <th className="text-left px-3 py-2">Firm</th>
                             <th className="text-right px-3 py-2">Old PT</th>
                             <th className="text-right px-3 py-2">New PT</th>
-                            <th className="text-right px-3 py-2">Chg %</th>
-                            <th className="text-right px-3 py-2">Mkt Cap</th>
+                            <th className="text-right px-3 py-2">Chg%</th>
+                            <th className="text-left px-3 py-2">Tags</th>
                           </tr>
                         </thead>
                         <tbody>
                           {buckets[bucket].map((r) => (
-                            <tr key={r.id} className="border-t border-border/50">
+                            <tr key={`${r.ticker}-${r.firm}`} className="border-t border-border/50">
                               <td className="px-3 py-2 font-bold text-slate-100">{r.ticker}</td>
                               <td className="px-3 py-2 text-slate-400">{r.firm}</td>
                               <td className="px-3 py-2 text-right text-slate-500">${r.old_pt}</td>
                               <td className="px-3 py-2 text-right text-green-400 font-medium">${r.new_pt}</td>
                               <td className="px-3 py-2 text-right text-green-400">+{r.pct_change.toFixed(1)}%</td>
-                              <td className="px-3 py-2 text-right text-slate-500">${r.market_cap_b.toFixed(1)}B</td>
+                              <td className="px-3 py-2 text-slate-500">{(r.tags ?? []).join(", ") || "—"}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -280,37 +191,6 @@ export default function AdminPage() {
                   </div>
                 ))}
               </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Digest logs */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-slate-100">Recent Digest Log</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {logs.length === 0 ? (
-              <p className="text-slate-500 text-sm py-4 text-center">No digests sent yet.</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-slate-500 text-xs uppercase tracking-wider">
-                    <th className="text-left pb-3">Date</th>
-                    <th className="text-right pb-3">Raises</th>
-                    <th className="text-right pb-3">Emails Sent</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/50">
-                  {logs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2.5 text-slate-300">{log.date}</td>
-                      <td className="py-2.5 text-right text-slate-400">{log.total_raises}</td>
-                      <td className="py-2.5 text-right text-green-400 font-medium">{log.emails_sent}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             )}
           </CardContent>
         </Card>

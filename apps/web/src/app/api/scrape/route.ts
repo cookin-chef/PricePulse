@@ -1,62 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-import { scrapeRaises } from "@/lib/scraper";
-import { supabaseAdmin } from "@/lib/supabase";
-import type { ScrapeResponse } from "@pricepulse/shared";
+import { getCachedRaises, invalidateRaisesCache } from "@/lib/raises-cache";
 
-// This route is called by Vercel Cron at 6:30 AM ET
-// It can also be called manually by the admin panel
-
+/**
+ * POST /api/scrape
+ *
+ * Called by:
+ *  - Vercel Cron at 5:30 AM PST (Mon–Fri)
+ *  - Admin "Refresh" button for on-demand updates
+ *
+ * Auth: Bearer <ADMIN_PASSWORD>  (set CRON_SECRET=<same value> in Vercel
+ *       so the cron job header matches automatically)
+ */
 export async function POST(req: NextRequest) {
-  // Verify cron secret or admin password
   const authHeader = req.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
   const adminPassword = process.env.ADMIN_PASSWORD;
 
-  const isAuthorized =
-    (cronSecret && authHeader === `Bearer ${cronSecret}`) ||
-    (adminPassword && authHeader === `Bearer ${adminPassword}`);
-
-  if (!isAuthorized) {
+  // If ADMIN_PASSWORD is not set, allow all calls (useful for local dev)
+  if (adminPassword && authHeader !== `Bearer ${adminPassword}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const today = new Date().toISOString().split("T")[0];
-  const dateParam = new URL(req.url).searchParams.get("date") ?? today;
+  const date =
+    new URL(req.url).searchParams.get("date") ??
+    new Date().toISOString().split("T")[0];
 
-  try {
-    const { raises, errors } = await scrapeRaises(dateParam);
+  // Bust the cache so getCachedRaises runs the scraper fresh
+  invalidateRaisesCache();
 
-    if (raises.length > 0) {
-      // Upsert to avoid duplicates on re-runs
-      const { error: dbError } = await supabaseAdmin
-        .from("pt_raises")
-        .upsert(
-          raises.map((r) => ({ ...r })),
-          { onConflict: "ticker,firm,date", ignoreDuplicates: true }
-        );
+  // Immediately re-populate the cache (so the next user request is instant)
+  const { raises, errors } = await getCachedRaises(date);
 
-      if (dbError) {
-        console.error("DB upsert error:", dbError);
-        errors.push(`DB error: ${dbError.message}`);
-      }
-    }
-
-    return NextResponse.json<ScrapeResponse>({
-      success: true,
-      count: raises.length,
-      raises: raises as ScrapeResponse["raises"],
-      errors,
-    });
-  } catch (err) {
-    console.error("Scrape route error:", err);
-    return NextResponse.json<ScrapeResponse>(
-      {
-        success: false,
-        count: 0,
-        raises: [],
-        errors: [err instanceof Error ? err.message : "Unknown error"],
-      },
-      { status: 500 }
-    );
-  }
+  return NextResponse.json({
+    success: true,
+    date,
+    count: raises.length,
+    errors,
+  });
 }
