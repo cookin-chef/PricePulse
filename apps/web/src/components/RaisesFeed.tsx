@@ -161,7 +161,7 @@ function BucketSection({
           </thead>
           <tbody>
             {raises.map((r, i) => (
-              <RaiseRow key={r.id} raise={r} index={i} />
+              <RaiseRow key={`${r.ticker}-${r.firm}`} raise={r} index={i} />
             ))}
           </tbody>
         </table>
