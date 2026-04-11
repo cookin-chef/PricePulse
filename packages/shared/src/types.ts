@@ -1,7 +1,6 @@
 // ─── Core types ─────────────────────────────────────────────────────────────
 
 export interface PTRaise {
-  id: string;
   ticker: string;
   company_name: string;
   firm: string;
@@ -16,7 +15,6 @@ export interface PTRaise {
   tags: string[];
   date: string;
   source_url: string;
-  created_at: string;
 }
 
 // ─── Interest categories ─────────────────────────────────────────────────────

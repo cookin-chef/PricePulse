@@ -41,3 +41,4 @@ apps/mobile/web-build
 
 # Testing
 coverage
+apps/web/tsconfig.tsbuildinfo
