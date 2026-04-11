@@ -7,14 +7,9 @@ import type { PTRaise, Subscriber, DigestResponse } from "@pricepulse/shared";
 
 export async function POST(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
   const adminPassword = process.env.ADMIN_PASSWORD;
 
-  const isAuthorized =
-    (cronSecret && authHeader === `Bearer ${cronSecret}`) ||
-    (adminPassword && authHeader === `Bearer ${adminPassword}`);
-
-  if (!isAuthorized) {
+  if (!adminPassword || authHeader !== `Bearer ${adminPassword}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

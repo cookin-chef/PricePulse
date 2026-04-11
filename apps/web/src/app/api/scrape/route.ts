@@ -7,16 +7,11 @@ import type { ScrapeResponse } from "@pricepulse/shared";
 // It can also be called manually by the admin panel
 
 export async function POST(req: NextRequest) {
-  // Verify cron secret or admin password
+  // Verify admin password (used by both Vercel cron and manual admin triggers)
   const authHeader = req.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
   const adminPassword = process.env.ADMIN_PASSWORD;
 
-  const isAuthorized =
-    (cronSecret && authHeader === `Bearer ${cronSecret}`) ||
-    (adminPassword && authHeader === `Bearer ${adminPassword}`);
-
-  if (!isAuthorized) {
+  if (!adminPassword || authHeader !== `Bearer ${adminPassword}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
