@@ -1,21 +1,12 @@
-import { supabaseAdmin } from "@/lib/supabase";
 import Link from "next/link";
 import Image from "next/image";
 import { Badge } from "@/components/ui/badge";
 import { notFound } from "next/navigation";
 import { BUCKET_LABELS } from "@pricepulse/shared";
 import type { PTRaise } from "@pricepulse/shared";
+import { getCachedRaises } from "@/lib/raises-cache";
 
 export const revalidate = 3600;
-
-async function getRaisesForDate(date: string): Promise<PTRaise[]> {
-  const { data } = await supabaseAdmin
-    .from("pt_raises")
-    .select("*")
-    .eq("date", date)
-    .order("pct_change", { ascending: false });
-  return (data ?? []) as PTRaise[];
-}
 
 function ratingVariant(rating: string): "buy" | "outperform" | "overweight" | "neutral" {
   const r = rating.toLowerCase();
@@ -32,16 +23,12 @@ export default async function ArchiveDatePage({
 }) {
   const { date } = params;
 
-  // Validate date format
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) notFound();
 
-  const raises = await getRaisesForDate(date);
+  const { raises } = await getCachedRaises(date);
+
   const formattedDate = new Date(date + "T00:00:00Z").toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
+    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
   });
 
   const buckets: Record<1 | 2 | 3, PTRaise[]> = {
@@ -50,16 +37,8 @@ export default async function ArchiveDatePage({
     3: raises.filter((r) => r.bucket === 3),
   };
 
-  const BUCKET_BORDER: Record<number, string> = {
-    1: "border-blue-500/30",
-    2: "border-violet-500/30",
-    3: "border-orange-500/30",
-  };
-  const BUCKET_BADGE: Record<number, "bucket1" | "bucket2" | "bucket3"> = {
-    1: "bucket1",
-    2: "bucket2",
-    3: "bucket3",
-  };
+  const BUCKET_BORDER: Record<number, string> = { 1: "border-blue-500/40", 2: "border-violet-500/40", 3: "border-orange-500/40" };
+  const BUCKET_BADGE: Record<number, "bucket1" | "bucket2" | "bucket3"> = { 1: "bucket1", 2: "bucket2", 3: "bucket3" };
 
   return (
     <div className="min-h-screen bg-navy-900">
@@ -100,46 +79,31 @@ export default async function ArchiveDatePage({
                 <div className="rounded-xl border border-border overflow-hidden">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="bg-navy-800 text-slate-500 text-xs uppercase tracking-wider">
+                      <tr className="bg-navy-800 text-slate-500 text-[10px] uppercase tracking-wider">
                         <th className="text-left px-4 py-3 font-medium">Ticker</th>
                         <th className="text-left px-4 py-3 font-medium hidden sm:table-cell">Firm</th>
                         <th className="text-right px-4 py-3 font-medium">Old PT</th>
                         <th className="text-right px-4 py-3 font-medium">New PT</th>
                         <th className="text-right px-4 py-3 font-medium">Change</th>
                         <th className="text-center px-4 py-3 font-medium hidden md:table-cell">Rating</th>
-                        <th className="text-right px-4 py-3 font-medium hidden lg:table-cell">Mkt Cap</th>
                       </tr>
                     </thead>
                     <tbody>
                       {buckets[bucket].map((r, i) => (
-                        <tr
-                          key={r.id}
-                          className={`border-t border-border/50 ${i % 2 === 0 ? "" : "bg-navy-800/20"}`}
-                        >
+                        <tr key={`${r.ticker}-${r.firm}`} className={`border-t border-border/50 ${i % 2 !== 0 ? "bg-navy-900/20" : ""}`}>
                           <td className="px-4 py-3">
-                            <a
-                              href={r.source_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="font-bold text-slate-100 hover:text-green-400 transition-colors"
-                            >
+                            <a href={r.source_url} target="_blank" rel="noopener noreferrer"
+                              className="font-bold text-slate-100 hover:text-brand-green transition-colors">
                               {r.ticker}
                             </a>
-                            <span className="block text-slate-500 text-xs mt-0.5">{r.company_name}</span>
+                            <span className="block text-slate-500 text-[11px] mt-0.5">{r.company_name}</span>
                           </td>
                           <td className="px-4 py-3 text-slate-400 text-xs hidden sm:table-cell">{r.firm}</td>
                           <td className="px-4 py-3 text-right text-slate-500">${r.old_pt}</td>
-                          <td className="px-4 py-3 text-right text-green-400 font-semibold">${r.new_pt}</td>
-                          <td className="px-4 py-3 text-right text-green-400 font-semibold">
-                            +{r.pct_change.toFixed(1)}%
-                          </td>
+                          <td className="px-4 py-3 text-right text-brand-green font-bold">${r.new_pt}</td>
+                          <td className="px-4 py-3 text-right text-brand-green font-bold">+{r.pct_change.toFixed(1)}%</td>
                           <td className="px-4 py-3 text-center hidden md:table-cell">
-                            <Badge variant={ratingVariant(r.rating)} className="text-[10px]">
-                              {r.rating}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-3 text-right text-slate-500 text-xs hidden lg:table-cell">
-                            ${r.market_cap_b.toFixed(1)}B
+                            <Badge variant={ratingVariant(r.rating)} className="text-[10px]">{r.rating}</Badge>
                           </td>
                         </tr>
                       ))}

@@ -1,14 +1,4 @@
-// ─── Database row types ────────────────────────────────────────────────────
-
-export interface Subscriber {
-  id: string;
-  email: string;
-  push_token: string | null;
-  buckets_selected: number[];
-  active: boolean;
-  created_at: string;
-  unsubscribe_token: string;
-}
+// ─── Core types ─────────────────────────────────────────────────────────────
 
 export interface PTRaise {
   id: string;
@@ -177,26 +167,7 @@ export function getTagsForRaise(
   }).map((cat) => cat.id);
 }
 
-export interface DigestLog {
-  id: string;
-  date: string;
-  total_raises: number;
-  emails_sent: number;
-  created_at: string;
-}
-
-// ─── API request / response shapes ─────────────────────────────────────────
-
-export interface SubscribeRequest {
-  email: string;
-  name?: string;
-  buckets_selected?: number[];
-}
-
-export interface SubscribeResponse {
-  success: boolean;
-  message: string;
-}
+// ─── API response shapes ────────────────────────────────────────────────────
 
 export interface RaisesResponse {
   raises: PTRaise[];
@@ -213,12 +184,6 @@ export interface ScrapeResponse {
   count: number;
   raises: PTRaise[];
   errors: string[];
-}
-
-export interface DigestResponse {
-  success: boolean;
-  emails_sent: number;
-  date: string;
 }
 
 // ─── Firm watchlist config ──────────────────────────────────────────────────

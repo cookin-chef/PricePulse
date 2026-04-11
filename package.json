@@ -3,8 +3,7 @@
   "private": true,
   "workspaces": [
     "apps/*",
-    "packages/*",
-    "emails"
+    "packages/*"
   ],
   "scripts": {
     "build": "turbo run build",
