@@ -266,7 +266,7 @@ async function fetchBenzingaRaisings(dateStr: string): Promise<RawRaise[]> {
 // ─── Main scrape function ────────────────────────────────────────────────────
 
 export interface ScrapeResult {
-  raises: Omit<PTRaise, "id" | "created_at">[];
+  raises: PTRaise[];
   errors: string[];
 }
 
@@ -310,7 +310,7 @@ export async function scrapeRaises(dateStr: string): Promise<ScrapeResult> {
 
   // Enrich with market cap, sector, tags — and assign bucket
   const enriched = await Promise.allSettled(
-    rawRaises.map(async (r): Promise<Omit<PTRaise, "id" | "created_at"> | null> => {
+    rawRaises.map(async (r): Promise<PTRaise | null> => {
       const { marketCapB, sector } = await getProfile(r.ticker);
       if (marketCapB === null) return null;
 
@@ -341,7 +341,7 @@ export async function scrapeRaises(dateStr: string): Promise<ScrapeResult> {
 
   const raises = enriched
     .filter(
-      (r): r is PromiseFulfilledResult<Omit<PTRaise, "id" | "created_at">> =>
+      (r): r is PromiseFulfilledResult<PTRaise> =>
         r.status === "fulfilled" && r.value !== null
     )
     .map((r) => r.value!);
