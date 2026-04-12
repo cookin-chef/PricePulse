@@ -1,0 +1,44 @@
+<svg width="220" height="48" viewBox="0 0 220 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Icon background (48x48) -->
+  <rect width="48" height="48" rx="11" fill="#0F172A"/>
+  <!-- Outer ring -->
+  <rect x="0.5" y="0.5" width="47" height="47" rx="10.5" stroke="#22C55E" stroke-opacity="0.2"/>
+  <!-- Pulse line scaled to icon space -->
+  <polyline
+    points="5,29 11,29 14,17 18,35 21,24 26,24 30,17 43,17"
+    stroke="#22C55E"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <!-- Arrow head -->
+  <polyline
+    points="38,12 43,17 38,22"
+    stroke="#22C55E"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <!-- Wordmark "Price" white -->
+  <text
+    x="58"
+    y="22"
+    font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="16"
+    font-weight="700"
+    fill="#FFFFFF"
+    letter-spacing="-0.3"
+  >Price</text>
+  <!-- Wordmark "Pulse" green, same baseline offset -->
+  <text
+    x="58"
+    y="40"
+    font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="16"
+    font-weight="700"
+    fill="#22C55E"
+    letter-spacing="-0.3"
+  >Pulse</text>
+</svg>
