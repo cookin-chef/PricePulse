@@ -1,8 +1,8 @@
 # PricePulse
 
-**Daily analyst price target raise notifications for equity investors.**
+**Daily analyst price target raise alerts — no account, no email, no noise.**
 
-PricePulse monitors analyst PT raises from a curated list of Wall Street firms and delivers a clean morning digest at 7:00 AM ET — organized by market cap bucket — so you never miss a meaningful upgrade before the market opens.
+PricePulse scrapes PT raises from a curated list of Wall Street firms every morning at 5:30 AM PST and surfaces them filtered by your interests (AI, biotech, clean energy, semiconductors, and more). No sign-up required — interests are saved in your browser.
 
 ---
 
@@ -10,17 +10,24 @@ PricePulse monitors analyst PT raises from a curated list of Wall Street firms a
 
 ```
 /apps
-  /web      → Next.js 14 (App Router) — landing page, admin, API routes
-  /mobile   → Expo React Native — iOS app with push notifications
+  /web      → Next.js 14 (App Router) — interests picker, feed, admin, API
+  /mobile   → Expo React Native — iOS app
 /packages
-  /shared   → Shared TypeScript types, firm config, utility functions
-/emails     → React Email templates (digest + welcome)
-/supabase
-  /migrations → SQL schema for Supabase
+  /shared   → Shared TypeScript types, firm config, interest categories
 ```
 
-**Monorepo:** Turborepo
-**Stack:** Next.js 14, Tailwind CSS, Shadcn/ui, Supabase (Postgres), Resend, React Email, Expo
+**Monorepo:** Turborepo + npm workspaces  
+**Stack:** Next.js 14, Tailwind CSS, Shadcn/ui, Vercel Data Cache (no database)
+
+---
+
+## How it works
+
+1. Vercel Cron fires `POST /api/scrape` at 5:30 AM PST Mon–Fri
+2. Scraper hits Gurufocus (+ optional Benzinga API) per firm
+3. Results are enriched with market cap + sector (via FMP or Yahoo Finance) and stored in **Next.js Data Cache** (Vercel's persistent edge cache)
+4. All subsequent page/API requests return the cached result instantly
+5. Users pick interest categories on first visit — stored in `localStorage`, no backend needed
 
 ---
 
@@ -28,114 +35,67 @@ PricePulse monitors analyst PT raises from a curated list of Wall Street firms a
 
 ### Prerequisites
 - Node.js 18+
-- A [Supabase](https://supabase.com) project (free tier works)
-- A [Resend](https://resend.com) account (free tier: 3,000 emails/mo)
-- Optional: Benzinga Pro API key, Financial Modeling Prep API key
 
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/your-org/pricepulse
+git clone https://github.com/cookin-chef/pricepulse
 cd pricepulse
 npm install
 ```
 
-### 2. Set up environment variables
+### 2. Start development
 
 ```bash
-cp apps/web/.env.example apps/web/.env.local
+npm run dev
+# Web → http://localhost:3000
 ```
 
-Fill in the values (see Environment Variables section below).
-
-### 3. Run the Supabase migration
-
-Open your Supabase project → SQL Editor → paste and run:
-
-```
-supabase/migrations/001_initial_schema.sql
-```
-
-Or with the Supabase CLI:
-```bash
-supabase db push
-```
-
-### 4. Start development
-
-```bash
-# Web app
-npm run dev --workspace=apps/web
-# → http://localhost:3000
-
-# Email previews
-npm run dev --workspace=emails
-# → http://localhost:3001
-
-# iOS app (requires Expo CLI)
-npm run start --workspace=apps/mobile
-```
+No environment variables are required to run locally. The scraper will attempt to fetch from Gurufocus on first page load.
 
 ---
 
 ## Environment Variables
 
-All variables go in `apps/web/.env.local`.
+All optional. Add to `apps/web/.env.local`.
 
 | Variable | Required | Description |
 |---|---|---|
-| `SUPABASE_URL` | Yes | Your Supabase project URL |
-| `SUPABASE_ANON_KEY` | Yes | Supabase anonymous/public key |
-| `SUPABASE_SERVICE_KEY` | Yes | Supabase service role key (server-side only) |
-| `RESEND_API_KEY` | Yes | Resend API key for sending emails |
-| `ADMIN_PASSWORD` | Yes | Password for /admin panel |
-| `CRON_SECRET` | Yes | Secret for authorizing Vercel cron calls |
-| `NEXT_PUBLIC_BASE_URL` | Yes | Public URL of your deployed app (for email links) |
-| `BENZINGA_API_KEY` | No | Benzinga Pro API — primary data source if available |
-| `FMP_API_KEY` | No | Financial Modeling Prep — more reliable market cap lookup |
+| `ADMIN_PASSWORD` | No | Password for `/admin` panel and scrape endpoint. If unset, endpoint is open (fine for local dev). |
+| `FMP_API_KEY` | No | [Financial Modeling Prep](https://financialmodelingprep.com) — enables sector tagging and more reliable market cap |
+| `BENZINGA_API_KEY` | No | [Benzinga Pro](https://benzinga.com) — structured analyst ratings API (more reliable than scraping) |
 
 ---
 
 ## Deployment (Vercel)
 
-### Deploy the web app
+1. Import the GitHub repo at [vercel.com](https://vercel.com/new)
+2. Set **Root Directory** to `apps/web`
+3. Leave build settings as detected (Turbo + Next.js)
+4. Optionally add `ADMIN_PASSWORD`, `FMP_API_KEY`, `BENZINGA_API_KEY`
+5. Deploy
 
-```bash
-cd apps/web
-vercel deploy --prod
-```
+The cron job in `vercel.json` runs automatically on Vercel:
 
-Set all environment variables in Vercel dashboard → Settings → Environment Variables.
-
-### Cron jobs
-
-`vercel.json` already configures two cron jobs (weekdays only):
-
-| Schedule | UTC | ET | Route |
+| Schedule | UTC | PST | Route |
 |---|---|---|---|
-| `30 11 * * 1-5` | 11:30 AM UTC | 6:30 AM ET | `/api/scrape` |
-| `0 12 * * 1-5` | 12:00 PM UTC | 7:00 AM ET | `/api/send-digest` |
-
-Note: Adjust for DST. During EDT (summer), UTC-4 means 11:30 UTC = 7:30 AM ET.
-
-Vercel sends cron requests with `Authorization: Bearer <CRON_SECRET>`. Set `CRON_SECRET` in Vercel env vars.
+| `30 11 * * 1-5` | 11:30 AM UTC | 5:30 AM PST | `/api/scrape` |
 
 ---
 
 ## Data Sources
 
-### Primary: Web scraper (Gurufocus)
-Searches `gurufocus.com/news` per firm for "raises price target" + today's date.
-Parses ticker, company, old PT, new PT, rating from news headlines.
+### Primary: Gurufocus scraper
+Searches `gurufocus.com/news` per firm for "raises price target". Parses ticker, company, old PT, new PT, rating from headlines.
 
-### Fallback: Benzinga API
-If `BENZINGA_API_KEY` is set, Benzinga is used as the primary source for structured analyst rating data. This is more reliable and recommended for production.
+### Optional: Benzinga API
+If `BENZINGA_API_KEY` is set, Benzinga is queried for structured analyst rating data. Recommended for production.
 
-### Market cap lookup
-1. Financial Modeling Prep (`/api/v3/profile/{ticker}`) — if `FMP_API_KEY` set
-2. Yahoo Finance chart endpoint — free, no key needed
+### Market cap + sector
+1. Financial Modeling Prep (`/api/v3/profile/{ticker}`) — if `FMP_API_KEY` set, returns both market cap and sector
+2. Yahoo Finance chart endpoint — free fallback, returns market cap only
 
-Raises with market caps outside $0–$10B are excluded from all buckets.
+Raises with market caps outside $0–$10B are excluded.
 
 ---
 
@@ -151,91 +111,55 @@ Edit `packages/shared/src/types.ts` → `BUCKET_FIRMS` to update.
 
 ---
 
+## Interest Categories
+
+14 categories users can pick from:
+
+AI · AI Infrastructure · Healthcare · Biotech & Pharma · Space & Aerospace · Energy & Oil · Clean Energy · Defense · Drones & Robotics · Semiconductors · Cloud & SaaS · Cybersecurity · Fintech · E-Commerce & Retail
+
+Categories are matched to raises at scrape time using FMP sector strings + company name keywords (`getTagsForRaise()` in `packages/shared/src/types.ts`).
+
+---
+
 ## API Routes
 
 | Method | Route | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/subscribe` | None | Subscribe email |
-| `GET` | `/api/raises` | None | Get PT raises (params: date, bucket) |
-| `POST` | `/api/scrape` | Cron/Admin | Run scraper for a date |
-| `POST` | `/api/send-digest` | Cron/Admin | Send digest emails |
-| `GET` | `/api/unsubscribe` | Token | Unsubscribe via token |
-| `POST` | `/api/push-token` | None | Update iOS push token |
-| `POST` | `/api/admin/trigger` | Admin password | Manual scrape/send trigger |
-| `GET` | `/api/admin/stats` | Admin password | Subscriber count + digest logs |
+| `GET` | `/api/raises` | None | Get PT raises (`?date=YYYY-MM-DD&bucket=1,2,3`) |
+| `POST` | `/api/scrape` | `Bearer <ADMIN_PASSWORD>` | Run scraper for a date, bust + repopulate cache |
 
 ---
 
 ## Admin Panel
 
-Visit `/admin` in your browser. Enter your `ADMIN_PASSWORD`.
+Visit `/admin`. Enter your `ADMIN_PASSWORD` (or leave blank if not set).
 
-Features:
-- View subscriber count and recent digest logs
-- Browse today's scraped PT raises by bucket
-- Manually trigger scrape, send, or both for any date
-- Select any date for historical reprocessing
+- Pick a date and run the scraper manually
+- View today's cached raises grouped by bucket
+- Use to backfill any missed date
 
 ---
 
 ## iOS App
 
-The Expo app (`apps/mobile`) connects to your deployed Next.js API.
-
 ```bash
 # Set API URL
 echo "EXPO_PUBLIC_API_URL=https://your-app.vercel.app" > apps/mobile/.env
 
-# Start
 cd apps/mobile
 npx expo start --ios
 ```
-
-### Build for App Store (EAS)
-```bash
-npm install -g eas-cli
-eas build --platform ios
-eas submit --platform ios
-```
-
----
-
-## Email Templates
-
-React Email templates are in `/emails/src/`:
-- `DigestEmail.tsx` — Daily digest (bucket tables, ratings, PT changes)
-- `WelcomeEmail.tsx` — Sent on subscribe
-
-Preview them locally:
-```bash
-npm run dev --workspace=emails
-```
-
----
-
-## Database Schema
-
-See `supabase/migrations/001_initial_schema.sql` for full schema.
-
-- **subscribers** — email subscribers with bucket preferences and push tokens
-- **pt_raises** — scraped price target raises with full metadata
-- **digest_log** — record of each daily digest send
 
 ---
 
 ## Local Testing
 
-### Manually trigger the scraper
+### Trigger the scraper manually
 
 ```bash
-curl -X POST http://localhost:3000/api/scrape \
-  -H "Authorization: Bearer YOUR_ADMIN_PASSWORD"
-```
-
-### Manually send a test digest
-
-```bash
-curl -X POST http://localhost:3000/api/send-digest \
+curl -X POST "http://localhost:3000/api/scrape?date=2026-04-11"
+# With password set:
+curl -X POST "http://localhost:3000/api/scrape?date=2026-04-11" \
   -H "Authorization: Bearer YOUR_ADMIN_PASSWORD"
 ```
 
