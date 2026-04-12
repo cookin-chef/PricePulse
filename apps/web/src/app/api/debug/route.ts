@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
         totalPage0: items.length,
         onDate: onDate.length,
         watchedFirmsOnDate: watchedOnDate.length,
-        recentDates: [...new Set(items.slice(0, 10).map((i) => i.publishedDate?.slice(0, 10)))],
+        recentDates: Array.from(new Set(items.slice(0, 10).map((i) => i.publishedDate?.slice(0, 10)))),
         watchedSample: watchedOnDate.slice(0, 5).map((i) => ({
           symbol: i.symbol,
           firm: i.analystCompany,
