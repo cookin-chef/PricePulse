@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
     const text = await res.text();
     const itemCount = (text.match(/<item>/g) ?? []).length;
     const titleMatches = Array.from(
-      text.matchAll(/<title><!\[CDATA\[(.*?)\]\]><\/title>/gs),
+      text.matchAll(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/g),
       (m) => m[1],
     );
     results.bingRSS = {
