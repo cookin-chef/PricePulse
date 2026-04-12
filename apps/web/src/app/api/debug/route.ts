@@ -1,94 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
-
-const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+import { normalizeFirmName } from '@pricepulse/shared';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const firm = searchParams.get('firm') ?? 'Canaccord Genuity';
   const date = searchParams.get('date') ?? new Date().toISOString().slice(0, 10);
 
-  const nextDay = new Date(`${date}T12:00:00Z`);
-  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-  const before = nextDay.toISOString().slice(0, 10);
+  const results: Record<string, unknown> = { date };
 
-  const dayStart = Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 1000);
-  const dayEnd = Math.floor(new Date(`${date}T23:59:59Z`).getTime() / 1000);
+  // --- FMP API test ---
+  const apiKey = process.env.FMP_API_KEY;
+  if (!apiKey) {
+    results.fmp = { error: 'FMP_API_KEY env var not set' };
+  } else {
+    try {
+      const url = `https://financialmodelingprep.com/api/v4/price-target-rss-feed?page=0&apikey=${apiKey}`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(10000),
+        next: { revalidate: 0 },
+      });
+      const data = await res.json();
+      const items: Array<{
+        symbol: string;
+        publishedDate: string;
+        analystCompany: string;
+        priceTarget: number;
+        newsTitle: string;
+      }> = Array.isArray(data) ? data : [];
 
-  const results: Record<string, unknown> = { firm, date };
+      const onDate = items.filter((i) => i.publishedDate?.slice(0, 10) === date);
+      const watchedOnDate = onDate.filter((i) => normalizeFirmName(i.analystCompany) !== null);
 
-  // --- Yahoo Finance news search ---
-  try {
-    const q = encodeURIComponent(`"${firm}" "raises price target"`);
-    const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${q}&newsCount=25&enableFuzzyQuery=false`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
-      next: { revalidate: 0 },
-    });
-    const text = await res.text();
-    const data = JSON.parse(text);
-    const allNews = data?.news ?? [];
-    results.yahoo = {
-      status: res.status,
-      totalArticles: allNews.length,
-      onDate: allNews.filter(
-        (a: { providerPublishTime: number }) =>
-          a.providerPublishTime >= dayStart && a.providerPublishTime <= dayEnd,
-      ).length,
-      sample: allNews.slice(0, 3).map((a: { title: string; providerPublishTime: number }) => ({
-        title: a.title,
-        published: new Date(a.providerPublishTime * 1000).toISOString(),
-      })),
-    };
-  } catch (e) {
-    results.yahoo = { error: String(e) };
-  }
-
-  // --- Google News RSS ---
-  try {
-    const q = encodeURIComponent(
-      `"${firm}" "raises price target" after:${date} before:${before}`,
-    );
-    const url = `https://news.google.com/rss/search?q=${q}&hl=en-US&gl=US&ceid=US:en`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(8000),
-      next: { revalidate: 0 },
-    });
-    const text = await res.text();
-    const itemCount = (text.match(/<item>/g) ?? []).length;
-    results.googleRSS = {
-      status: res.status,
-      itemCount,
-      preview: text.slice(0, 500),
-    };
-  } catch (e) {
-    results.googleRSS = { error: String(e) };
-  }
-
-  // --- Bing News RSS ---
-  try {
-    const q = encodeURIComponent(`"${firm}" "raises price target"`);
-    const url = `https://www.bing.com/news/search?q=${q}&format=rss&cc=US`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(8000),
-      next: { revalidate: 0 },
-    });
-    const text = await res.text();
-    const itemCount = (text.match(/<item>/g) ?? []).length;
-    const titleMatches = Array.from(
-      text.matchAll(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/g),
-      (m) => m[1],
-    );
-    results.bingRSS = {
-      status: res.status,
-      itemCount,
-      titles: titleMatches.slice(0, 5),
-    };
-  } catch (e) {
-    results.bingRSS = { error: String(e) };
+      results.fmp = {
+        status: res.status,
+        totalPage0: items.length,
+        onDate: onDate.length,
+        watchedFirmsOnDate: watchedOnDate.length,
+        recentDates: [...new Set(items.slice(0, 10).map((i) => i.publishedDate?.slice(0, 10)))],
+        watchedSample: watchedOnDate.slice(0, 5).map((i) => ({
+          symbol: i.symbol,
+          firm: i.analystCompany,
+          priceTarget: i.priceTarget,
+          title: i.newsTitle,
+        })),
+      };
+    } catch (e) {
+      results.fmp = { error: String(e) };
+    }
   }
 
   return NextResponse.json(results, {
