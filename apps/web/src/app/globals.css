@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 15 23 42; /* brand-navy */
+    --foreground: 240 250 244; /* brand-greenLight */
+  }
+
+  html {
+    @apply bg-brand-navy text-white;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    @apply border-white/10;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-white/5 border border-white/10 rounded-xl p-5 hover:bg-white/8 transition-colors;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold;
+  }
+
+  .btn-primary {
+    @apply bg-brand-green text-brand-navy font-bold px-5 py-2.5 rounded-lg hover:bg-green-400 transition-colors;
+  }
+
+  .btn-outline {
+    @apply border border-white/20 text-white px-5 py-2.5 rounded-lg hover:bg-white/10 transition-colors;
+  }
+}

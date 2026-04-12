@@ -1,0 +1,22 @@
+<svg width="88" height="88" viewBox="0 0 88 88" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- App icon background -->
+  <rect width="88" height="88" rx="20" fill="#0F172A"/>
+  <!-- Pulse / EKG line trending upward -->
+  <polyline
+    points="10,52 20,52 25,30 31,64 37,42 44,42 50,30 78,30"
+    stroke="#22C55E"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <!-- Arrow head at end -->
+  <polyline
+    points="70,22 78,30 70,38"
+    stroke="#22C55E"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+</svg>
