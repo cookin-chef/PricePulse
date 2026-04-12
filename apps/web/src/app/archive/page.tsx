@@ -2,7 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { getCachedRaises } from "@/lib/raises-cache";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 // Build a list of the last 30 weekdays to show in the archive
 function recentWeekdays(count = 30): string[] {

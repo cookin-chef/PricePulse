@@ -6,7 +6,7 @@ import { BUCKET_LABELS } from "@pricepulse/shared";
 import type { PTRaise } from "@pricepulse/shared";
 import { getCachedRaises } from "@/lib/raises-cache";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 function ratingVariant(rating: string): "buy" | "outperform" | "overweight" | "neutral" {
   const r = rating.toLowerCase();
