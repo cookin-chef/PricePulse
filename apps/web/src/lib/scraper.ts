@@ -3,38 +3,12 @@ import { FIRMS, normalizeFirmName, matchCategories } from '@pricepulse/shared';
 import { batchGetMarketCapBuckets } from './market-cap';
 
 const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
 
-/** Extract all firm names from config (for search queries). */
 const ALL_FIRM_NAMES = FIRMS.map((f) => f.name);
 
 // ---------------------------------------------------------------------------
-// HTML text extraction helpers
-// ---------------------------------------------------------------------------
-
-/** Strip HTML tags, decode common entities. */
-function stripHtml(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-/** Parse dollar amount strings like "$42", "42.50", "42,500" → number. */
-function parseDollar(s: string): number | null {
-  const cleaned = s.replace(/[$,]/g, '');
-  const n = parseFloat(cleaned);
-  return isNaN(n) ? null : n;
-}
-
-// ---------------------------------------------------------------------------
-// PT-raise patterns
+// Title parser
 // ---------------------------------------------------------------------------
 
 interface ParsedRaise {
@@ -46,16 +20,10 @@ interface ParsedRaise {
   rating: string | null;
 }
 
-const PT_PATTERNS = [
-  // "[Firm] Raises [Company] ([TICK]) Price Target to $X From $Y, Maintains [Rating]"
-  /(?:raises?|lifts?|bumps?|hikes?|boosts?)\s+(?:price\s+target\s+(?:on|for)\s+)?([A-Z][^(]{2,40})\s+\(([A-Z]{1,5})\)\s+(?:price\s+target\s+)?to\s+\$?([\d.,]+)\s+from\s+\$?([\d.,]+)/i,
-  // "[Firm] Raises [TICK] Price Target to $X From $Y"
-  /(?:raises?|lifts?|bumps?|hikes?|boosts?)\s+(?:price\s+target\s+(?:on|for)\s+)?([A-Z]{1,5})\s+(?:price\s+target\s+)?to\s+\$?([\d.,]+)\s+from\s+\$?([\d.,]+)/i,
-  // "[Firm] Raises [Company] to $X From $Y"
-  /(?:raises?|lifts?|bumps?|hikes?|boosts?)\s+([A-Z][^($]{2,40})\s+to\s+\$?([\d.,]+)\s+from\s+\$?([\d.,]+)/i,
-  // "[Firm] Raises Price Target on [Company] ([TICK]) to $X"
-  /raises?\s+price\s+target\s+(?:on|for)\s+([A-Z][^(]{2,40})\s+\(([A-Z]{1,5})\)\s+to\s+\$?([\d.,]+)/i,
-];
+function parseDollar(s: string): number | null {
+  const n = parseFloat(s.replace(/[$,]/g, ''));
+  return isNaN(n) ? null : n;
+}
 
 function parseTitleForRaise(title: string): ParsedRaise {
   const result: ParsedRaise = {
@@ -67,167 +35,171 @@ function parseTitleForRaise(title: string): ParsedRaise {
     rating: null,
   };
 
-  // Try to detect firm from beginning of title
-  const firmMatch = normalizeFirmName(title.split(' ').slice(0, 5).join(' '));
-  if (firmMatch) result.firm = firmMatch.name;
+  // Firm
+  const firmConfig = normalizeFirmName(title);
+  if (firmConfig) result.firm = firmConfig.name;
 
-  // Try each PT pattern
-  for (const pattern of PT_PATTERNS) {
-    const m = title.match(pattern);
-    if (!m) continue;
-
-    // Pattern 1: company, ticker, new_pt, old_pt
-    if (m.length >= 5 && m[2] && /^[A-Z]{1,5}$/.test(m[2])) {
-      result.company_name = m[1]?.trim() ?? null;
-      result.ticker = m[2];
-      result.new_pt = parseDollar(m[3] ?? '');
-      result.old_pt = parseDollar(m[4] ?? '');
-      break;
-    }
-    // Pattern 2: ticker only (all caps 1-5), new_pt, old_pt
-    if (m[1] && /^[A-Z]{1,5}$/.test(m[1].trim())) {
-      result.ticker = m[1].trim();
-      result.new_pt = parseDollar(m[2] ?? '');
-      result.old_pt = parseDollar(m[3] ?? '');
-      break;
-    }
-    // Pattern 3/4: company name, new_pt (and maybe old_pt)
-    result.company_name = m[1]?.trim() ?? null;
-    result.new_pt = parseDollar(m[2] ?? '');
-    result.old_pt = m[3] ? parseDollar(m[3]) : null;
-    break;
+  // Ticker — prefer (TICK) pattern, fall back to leading all-caps word before "PT"
+  const parenM = title.match(/\(([A-Z]{1,5})\)/);
+  if (parenM) {
+    result.ticker = parenM[1];
+    // Company name = text before the parenthesised ticker
+    const compM = title.match(/^([\w\s,.'&-]+?)\s*\([A-Z]{1,5}\)/);
+    if (compM) result.company_name = compM[1].trim();
+  } else {
+    // "TICK PT Raised …" or "TICK: Firm raises …"
+    const leadM = title.match(/^([A-Z]{1,5})\b[\s:]/);
+    if (leadM) result.ticker = leadM[1];
   }
 
-  // Extract rating from title
+  // Price targets — handle multiple formats:
+  //   "to $22 from $15"  |  "to $22 From $15"  |  "to $22"
+  //   "to 22 from 15"    |  "raised … to $22"
+  const ptM = title.match(/\bto\s+\$?([\d.]+)(?:\s+[Ff]rom\s+\$?([\d.]+))?/);
+  if (ptM) {
+    result.new_pt = parseDollar(ptM[1]);
+    result.old_pt = ptM[2] ? parseDollar(ptM[2]) : null;
+  }
+
+  // Rating
   const ratingM = title.match(
     /\b(buy|strong buy|overweight|outperform|accumulate|hold|neutral|market perform|underweight|sell|underperform)\b/i,
   );
   if (ratingM) result.rating = ratingM[1];
 
-  // Extract ticker from title if not yet found (e.g. "$TICK" or "(TICK)")
-  if (!result.ticker) {
-    const tickM = title.match(/\(([A-Z]{1,5})\)/) ?? title.match(/\$([A-Z]{1,5})\b/);
-    if (tickM) result.ticker = tickM[1];
-  }
-
   return result;
 }
 
 // ---------------------------------------------------------------------------
-// Gurufocus scraper
+// Google News RSS fetcher
 // ---------------------------------------------------------------------------
 
-interface GFArticle {
+interface NewsItem {
   title: string;
-  url: string;
-  date: string;
+  link: string;
+  pubDate: string;
 }
 
-async function fetchGuruFocusArticles(firmName: string, date: string): Promise<GFArticle[]> {
-  const query = encodeURIComponent(`"${firmName}" "raises price target"`);
-  const url = `https://www.gurufocus.com/news/index.php?action=search&keyword=${query}`;
+async function fetchGoogleNewsRSS(firmName: string, date: string): Promise<NewsItem[]> {
+  // Search for firm + PT raise language, filtered to target date window
+  const nextDay = new Date(`${date}T12:00:00Z`);
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  const before = nextDay.toISOString().slice(0, 10);
 
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
-      signal: AbortSignal.timeout(12000),
-      next: { revalidate: 0 },
-    });
-    if (!res.ok) return [];
-    const html = await res.text();
-    return parseGuruFocusSearch(html, date);
-  } catch {
-    return [];
-  }
-}
+  // Two query variants to maximise coverage
+  const queries = [
+    `"${firmName}" "raises price target" after:${date} before:${before}`,
+    `"${firmName}" "price target" "raised" after:${date} before:${before}`,
+  ];
 
-function parseGuruFocusSearch(html: string, targetDate: string): GFArticle[] {
-  const articles: GFArticle[] = [];
+  const allItems: NewsItem[] = [];
 
-  // Extract article blocks — gurufocus search results contain anchor tags with titles
-  const linkPattern =
-    /<a[^>]+href="(\/news\/\d+\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  let m: RegExpExecArray | null;
-
-  while ((m = linkPattern.exec(html)) !== null) {
-    const rawUrl = m[1];
-    const rawTitle = stripHtml(m[2]);
-
-    // Only keep titles that mention raising/lifting price target
-    if (!/raises?|lifts?|bumps?|hikes?|boosts?/i.test(rawTitle)) continue;
-    if (!/price\s*target|pt\b/i.test(rawTitle)) continue;
-
-    // Check if the article mentions today's date (often in metadata nearby)
-    const contextStart = Math.max(0, m.index - 200);
-    const context = html.substring(contextStart, m.index + m[0].length + 400);
-    const dateInContext =
-      context.includes(targetDate) || context.includes(formatDateHuman(targetDate));
-
-    articles.push({
-      title: rawTitle,
-      url: `https://www.gurufocus.com${rawUrl}`,
-      date: dateInContext ? targetDate : '',
-    });
+  for (const q of queries) {
+    const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/rss+xml, text/xml' },
+        signal: AbortSignal.timeout(10000),
+        next: { revalidate: 0 },
+      });
+      if (!res.ok) continue;
+      const xml = await res.text();
+      allItems.push(...parseRSSItems(xml));
+    } catch {
+      // skip this query on error
+    }
   }
 
-  return articles;
-}
-
-/** Format YYYY-MM-DD as "April 12, 2026" style for context matching. */
-function formatDateHuman(date: string): string {
-  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', {
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
+  // Deduplicate by title
+  const seen = new Set<string>();
+  return allItems.filter((i) => {
+    if (seen.has(i.title)) return false;
+    seen.add(i.title);
+    return true;
   });
 }
 
+function parseRSSItems(xml: string): NewsItem[] {
+  const items: NewsItem[] = [];
+  const itemRx = /<item>([\s\S]*?)<\/item>/gi;
+  let m: RegExpExecArray | null;
+
+  while ((m = itemRx.exec(xml)) !== null) {
+    const block = m[1];
+
+    const rawTitle =
+      block.match(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/)?.[1] ??
+      block.match(/<title>([\s\S]*?)<\/title>/)?.[1] ??
+      '';
+
+    const link =
+      block.match(/<link>([\s\S]*?)<\/link>/)?.[1] ??
+      block.match(/<guid[^>]*>([\s\S]*?)<\/guid>/)?.[1] ??
+      '';
+
+    const pubDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? '';
+
+    const title = rawTitle
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Only keep PT raise articles
+    const isPTRaise =
+      /raises?|lifts?|bumps?|hikes?|boosts?|increased?/i.test(title) &&
+      /price\s*target|\bpt\b/i.test(title);
+
+    if (title && isPTRaise) {
+      items.push({ title, link, pubDate });
+    }
+  }
+
+  return items;
+}
+
 // ---------------------------------------------------------------------------
-// Main scraper entry point
+// Main scraper
 // ---------------------------------------------------------------------------
 
 export async function runScraper(date: string): Promise<PTRaise[]> {
-  console.log(`[scraper] Starting scrape for date: ${date}`);
+  console.log(`[scraper] Google News RSS scrape for: ${date}`);
 
-  // Fetch articles for all firms concurrently (grouped in batches of 5)
-  const allArticles: { article: GFArticle; firmName: string }[] = [];
+  // Fetch all firms with max 5 concurrent
+  const allItems: { item: NewsItem; firmName: string }[] = [];
 
   for (let i = 0; i < ALL_FIRM_NAMES.length; i += 5) {
     const batch = ALL_FIRM_NAMES.slice(i, i + 5);
-    const results = await Promise.all(
+    const batchResults = await Promise.all(
       batch.map(async (firmName) => {
-        const articles = await fetchGuruFocusArticles(firmName, date);
-        return articles.map((a) => ({ article: a, firmName }));
+        const items = await fetchGoogleNewsRSS(firmName, date);
+        return items.map((item) => ({ item, firmName }));
       }),
     );
-    results.flat().forEach((item) => allArticles.push(item));
+    batchResults.flat().forEach((x) => allItems.push(x));
   }
 
-  console.log(`[scraper] Fetched ${allArticles.length} candidate articles`);
+  console.log(`[scraper] ${allItems.length} candidate items`);
 
-  // Parse each article title
-  const candidates: Array<{
-    ticker: string;
-    parsed: ParsedRaise;
-    sourceUrl: string;
-  }> = [];
+  // Parse titles
+  const candidates: Array<{ ticker: string; parsed: ParsedRaise; sourceUrl: string }> = [];
 
-  for (const { article, firmName } of allArticles) {
-    const parsed = parseTitleForRaise(article.title);
-
-    // Use firm from article search context if title parser didn't find one
+  for (const { item, firmName } of allItems) {
+    const parsed = parseTitleForRaise(item.title);
     if (!parsed.firm) parsed.firm = firmName;
-
     if (!parsed.ticker || !parsed.new_pt) continue;
 
     candidates.push({
       ticker: parsed.ticker.toUpperCase(),
       parsed,
-      sourceUrl: article.url,
+      sourceUrl: item.link,
     });
   }
 
-  // Deduplicate by ticker+firm
+  // Deduplicate by ticker + firm
   const seen = new Set<string>();
   const unique = candidates.filter(({ ticker, parsed }) => {
     const key = `${ticker}:${parsed.firm ?? ''}`;
@@ -238,27 +210,27 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
 
   console.log(`[scraper] ${unique.length} unique candidates after dedup`);
 
-  // Batch market cap lookups
-  const tickers = unique.map((c) => c.ticker);
-  const bucketMap = await batchGetMarketCapBuckets(tickers);
+  // Batch market-cap lookups
+  const bucketMap = await batchGetMarketCapBuckets(unique.map((c) => c.ticker));
 
-  // Filter: firm must match watchlist for the stock's market cap bucket
+  // Filter: firm bucket must match stock's market-cap bucket
   const raises: PTRaise[] = [];
 
   for (const { ticker, parsed, sourceUrl } of unique) {
     const bucket = bucketMap.get(ticker);
-    if (!bucket) continue; // null = >=10B or lookup failed
+    if (!bucket) continue; // null = ≥$10B or lookup failed
 
     const firmConfig = parsed.firm ? normalizeFirmName(parsed.firm) : null;
-    if (!firmConfig) continue;
-    if (firmConfig.bucket !== bucket) continue;
+    if (!firmConfig || firmConfig.bucket !== bucket) continue;
 
     const companyName = parsed.company_name ?? ticker;
-    const tags = matchCategories(companyName, parsed.rating);
+    const tags = matchCategories(companyName, null);
     const old_pt = parsed.old_pt;
     const new_pt = parsed.new_pt!;
     const pct_change =
-      old_pt != null && old_pt > 0 ? Math.round(((new_pt - old_pt) / old_pt) * 1000) / 10 : null;
+      old_pt != null && old_pt > 0
+        ? Math.round(((new_pt - old_pt) / old_pt) * 1000) / 10
+        : null;
 
     raises.push({
       ticker,
@@ -278,9 +250,7 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
     });
   }
 
-  // Sort by % change descending
   raises.sort((a, b) => (b.pct_change ?? 0) - (a.pct_change ?? 0));
-
-  console.log(`[scraper] Returning ${raises.length} validated raises`);
+  console.log(`[scraper] ${raises.length} validated raises`);
   return raises;
 }

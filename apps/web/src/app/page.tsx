@@ -37,6 +37,12 @@ function setClientCache(date: string, raises: PTRaise[]): void {
   } catch {}
 }
 
+function clearClientCache(date: string): void {
+  try {
+    localStorage.removeItem(`${CACHE_KEY_PREFIX}${date}`);
+  } catch {}
+}
+
 /** Last N trading days (Mon–Fri), most recent first. */
 function recentTradingDays(n: number): string[] {
   const days: string[] = [];
@@ -51,55 +57,53 @@ function recentTradingDays(n: number): string[] {
 
 const TRADING_DAYS = recentTradingDays(30);
 
-function getWeekdaysInRange(start: string, end: string): string[] {
-  const dates: string[] = [];
-  const cursor = new Date(`${start}T12:00:00Z`);
-  const endDate = new Date(`${end}T12:00:00Z`);
-
-  while (cursor <= endDate) {
-    const day = cursor.getUTCDay();
-    if (day >= 1 && day <= 5) {
-      dates.push(cursor.toISOString().slice(0, 10));
-    }
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-
-  return dates;
+function fmtDate(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 export default function HomePage() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [interests, setInterests] = useState<string[]>([]);
-  const [selectedDate, setSelectedDate] = useState(TRADING_DAYS[0]);
   const [raises, setRaises] = useState<PTRaise[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [rangeStartIndex, setRangeStartIndex] = useState(0);
-  const [rangeEndIndex, setRangeEndIndex] = useState(0);
-  const [activeRange, setActiveRange] = useState<{ start: string; end: string } | null>(null);
+  // Single slider: 0 = today only, N = last (N+1) trading days
+  const [lookbackIndex, setLookbackIndex] = useState(0);
 
-  const fetchRaisesForDate = useCallback(async (date: string) => {
-    const cached = getClientCache(date);
-    if (cached) {
-      return cached;
+  // Fetch one date, optionally bypassing cache
+  const fetchDate = useCallback(async (date: string, skipCache = false): Promise<PTRaise[]> => {
+    if (!skipCache) {
+      const cached = getClientCache(date);
+      if (cached) return cached;
     }
-
     const res = await fetch(`/api/raises?date=${date}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const dateRaises = data.raises ?? [];
-    setClientCache(date, dateRaises);
-    return dateRaises;
+    const result: PTRaise[] = data.raises ?? [];
+    setClientCache(date, result);
+    return result;
   }, []);
 
-  const loadRaisesForDate = useCallback(
-    async (date: string) => {
+  // Load all dates in the current lookback window
+  const loadRange = useCallback(
+    async (index: number, skipCache = false) => {
       setLoading(true);
       setError(null);
       try {
-        const dateRaises = await fetchRaisesForDate(date);
-        setRaises(dateRaises);
+        const dates = TRADING_DAYS.slice(0, index + 1); // [today, ..., oldest]
+        if (skipCache) dates.forEach(clearClientCache);
+
+        const allRaises = await Promise.all(dates.map((d) => fetchDate(d, skipCache)));
+        const flat = allRaises
+          .flat()
+          .sort((a, b) =>
+            a.date === b.date ? a.ticker.localeCompare(b.ticker) : b.date.localeCompare(a.date),
+          );
+        setRaises(flat);
       } catch {
         setError('Failed to load upgrades. Please try again.');
         setRaises([]);
@@ -107,39 +111,10 @@ export default function HomePage() {
         setLoading(false);
       }
     },
-    [fetchRaisesForDate],
+    [fetchDate],
   );
 
-  const loadRaisesForRange = useCallback(
-    async (start: string, end: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const dates = getWeekdaysInRange(start, end);
-        const allRaises = await Promise.all(dates.map((d) => fetchRaisesForDate(d)));
-        setRaises(
-          allRaises
-            .flat()
-            .sort((a, b) => (a.date === b.date ? a.ticker.localeCompare(b.ticker) : b.date.localeCompare(a.date))),
-        );
-      } catch {
-        setError('Failed to load upgrades. Please try again.');
-        setRaises([]);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [fetchRaisesForDate],
-  );
-
-  const loadRaises = useCallback(async (date: string) => {
-    setActiveRange(null);
-    setRangeStartIndex(TRADING_DAYS.indexOf(date));
-    setRangeEndIndex(TRADING_DAYS.indexOf(date));
-    await loadRaisesForDate(date);
-  }, [loadRaisesForDate]);
-
-  // First-visit detection + initial data load
+  // First-visit detection + initial load (today only)
   useEffect(() => {
     const visited = localStorage.getItem('pp_visited');
     if (!visited) {
@@ -151,33 +126,19 @@ export default function HomePage() {
         if (saved) setInterests(JSON.parse(saved));
       } catch {}
     }
-    loadRaisesForDate(TRADING_DAYS[0]);
-  }, [loadRaisesForDate]);
+    loadRange(0);
+  }, [loadRange]);
 
-  const handleDateSelect = (date: string) => {
-    setSelectedDate(date);
-    loadRaises(date);
+  const handleSliderChange = (index: number) => {
+    setLookbackIndex(index);
+    loadRange(index);
   };
 
-  const handleClearRange = () => {
-    handleDateSelect(TRADING_DAYS[0]);
-  };
+  const handleRefresh = () => loadRange(lookbackIndex, true);
 
-  const handleRangeRefresh = async () => {
-    setError(null);
-    const olderIndex = Math.max(rangeStartIndex, rangeEndIndex);
-    const newerIndex = Math.min(rangeStartIndex, rangeEndIndex);
-    const start = TRADING_DAYS[olderIndex];
-    const end = TRADING_DAYS[newerIndex];
-
-    if (!start || !end) {
-      setError('Please pick a valid range in the last 30 trading days.');
-      return;
-    }
-
-    setSelectedDate(end);
-    setActiveRange({ start, end });
-    await loadRaisesForRange(start, end);
+  const handleToday = () => {
+    setLookbackIndex(0);
+    loadRange(0, true);
   };
 
   const handleOnboardingComplete = (selected: string[]) => {
@@ -196,23 +157,17 @@ export default function HomePage() {
       ? raises
       : raises.filter((r) => r.tags.some((t) => interests.includes(t)));
 
-  const isToday = !activeRange && selectedDate === TRADING_DAYS[0];
+  const isToday = lookbackIndex === 0;
+  const oldestDate = TRADING_DAYS[lookbackIndex];
+  const newestDate = TRADING_DAYS[0];
 
-  const dateLabel = new Date(selectedDate + 'T12:00:00Z').toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
+  const headingLabel = isToday
+    ? "Today's PT Upgrades"
+    : `PT Upgrades — ${fmtDate(oldestDate)} → ${fmtDate(newestDate)}`;
 
-  const rangeLabel =
-    activeRange &&
-    `${new Date(`${activeRange.start}T12:00:00Z`).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-    })} - ${new Date(`${activeRange.end}T12:00:00Z`).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-    })}`;
+  const sliderLabel = isToday
+    ? `Today (${fmtDate(newestDate)})`
+    : `${fmtDate(oldestDate)} → ${fmtDate(newestDate)} (${lookbackIndex + 1} days)`;
 
   return (
     <>
@@ -221,55 +176,29 @@ export default function HomePage() {
       <Navbar />
 
       {/* ── Date range controls ── */}
-      <div className="border-b border-white/8 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
-        <div className="max-w-5xl mx-auto px-4 pt-3">
-          <div className="flex flex-wrap items-center gap-2 mb-3">
-            <div className="flex-1 min-w-[280px]">
-              <div className="text-xs text-white/60 mb-1">
-                Time range (last 30 trading days):{' '}
-                <span className="text-white/80">
-                  {new Date(`${TRADING_DAYS[Math.max(rangeStartIndex, rangeEndIndex)]}T12:00:00Z`).toLocaleDateString(
-                    'en-US',
-                    { month: 'short', day: 'numeric' },
-                  )}{' '}
-                  →{' '}
-                  {new Date(`${TRADING_DAYS[Math.min(rangeStartIndex, rangeEndIndex)]}T12:00:00Z`).toLocaleDateString(
-                    'en-US',
-                    { month: 'short', day: 'numeric' },
-                  )}
-                </span>
-              </div>
-              <div className="space-y-1">
-                <input
-                  type="range"
-                  min={0}
-                  max={TRADING_DAYS.length - 1}
-                  value={rangeStartIndex}
-                  onChange={(e) => setRangeStartIndex(Number(e.target.value))}
-                  className="w-full accent-brand-green"
-                />
-                <input
-                  type="range"
-                  min={0}
-                  max={TRADING_DAYS.length - 1}
-                  value={rangeEndIndex}
-                  onChange={(e) => setRangeEndIndex(Number(e.target.value))}
-                  className="w-full accent-brand-green"
-                />
-              </div>
-            </div>
-            <button onClick={handleRangeRefresh} className="btn-outline text-sm">
+      <div className="border-b border-white/10 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+          {/* Single slider */}
+          <div className="flex-1 min-w-[200px]">
+            <p className="text-xs text-white/50 mb-1.5">{sliderLabel}</p>
+            <input
+              type="range"
+              min={0}
+              max={TRADING_DAYS.length - 1}
+              value={lookbackIndex}
+              onChange={(e) => handleSliderChange(Number(e.target.value))}
+              className="w-full accent-brand-green cursor-pointer"
+            />
+          </div>
+
+          {/* Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={handleRefresh} disabled={loading} className="btn-outline text-sm disabled:opacity-40">
               Refresh
             </button>
-            <button onClick={() => handleDateSelect(TRADING_DAYS[0])} className="btn-outline text-sm">
-              Today
-            </button>
-            {activeRange && (
-              <button
-                onClick={handleClearRange}
-                className="text-sm text-white/55 hover:text-white transition-colors"
-              >
-                Clear range
+            {!isToday && (
+              <button onClick={handleToday} className="btn-outline text-sm">
+                Today
               </button>
             )}
           </div>
@@ -280,13 +209,13 @@ export default function HomePage() {
         {/* Page header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
           <div>
-            <h1 className="text-xl font-bold text-white">
-              {activeRange ? `PT Upgrades — ${rangeLabel}` : isToday ? "Today's PT Upgrades" : `Upgrades — ${dateLabel}`}
-            </h1>
+            <h1 className="text-xl font-bold text-white">{headingLabel}</h1>
             {!loading && !error && (
               <p className="text-white/35 text-sm mt-0.5">
                 {filtered.length} upgrade{filtered.length !== 1 ? 's' : ''}
-                {interests.length > 0 ? ` in ${interests.length} sector${interests.length !== 1 ? 's' : ''}` : ''}
+                {interests.length > 0
+                  ? ` in ${interests.length} sector${interests.length !== 1 ? 's' : ''}`
+                  : ''}
               </p>
             )}
           </div>
@@ -364,26 +293,22 @@ export default function HomePage() {
             message={
               interests.length > 0
                 ? 'No upgrades in your selected sectors'
-                : activeRange
-                ? 'No upgrades in this range'
                 : isToday
                 ? 'No upgrades found today'
-                : 'No upgrades on this date'
+                : 'No upgrades in this range'
             }
             subMessage={
               interests.length > 0
                 ? 'Try clearing your sector filters.'
-                : activeRange
-                ? 'Try expanding your date range.'
                 : isToday
                 ? 'Data is scraped at 5:30 AM PST on trading days.'
-                : 'No qualifying PT raises were found for this date.'
+                : 'Try expanding the slider to cover more days.'
             }
           />
         ) : (
           <div className="grid gap-3">
             {filtered.map((r) => (
-              <RaiseCard key={`${r.ticker}-${r.firm}`} raise={r} />
+              <RaiseCard key={`${r.ticker}-${r.firm}-${r.date}`} raise={r} />
             ))}
           </div>
         )}
