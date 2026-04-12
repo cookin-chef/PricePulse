@@ -51,6 +51,22 @@ function recentTradingDays(n: number): string[] {
 
 const TRADING_DAYS = recentTradingDays(30);
 
+function getWeekdaysInRange(start: string, end: string): string[] {
+  const dates: string[] = [];
+  const cursor = new Date(`${start}T12:00:00Z`);
+  const endDate = new Date(`${end}T12:00:00Z`);
+
+  while (cursor <= endDate) {
+    const day = cursor.getUTCDay();
+    if (day >= 1 && day <= 5) {
+      dates.push(cursor.toISOString().slice(0, 10));
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  return dates;
+}
+
 export default function HomePage() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [interests, setInterests] = useState<string[]>([]);
@@ -59,32 +75,72 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeDraftStart, setRangeDraftStart] = useState<string | null>(null);
+  const [rangeDraftEnd, setRangeDraftEnd] = useState<string | null>(null);
+  const [activeRange, setActiveRange] = useState<{ start: string; end: string } | null>(null);
   const dateBarRef = useRef<HTMLDivElement>(null);
 
-  const loadRaises = useCallback(async (date: string) => {
-    setLoading(true);
-    setError(null);
-
+  const fetchRaisesForDate = useCallback(async (date: string) => {
     const cached = getClientCache(date);
     if (cached) {
-      setRaises(cached);
-      setLoading(false);
-      return;
+      return cached;
     }
 
-    try {
-      const res = await fetch(`/api/raises?date=${date}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setRaises(data.raises ?? []);
-      setClientCache(date, data.raises ?? []);
-    } catch {
-      setError('Failed to load upgrades. Please try again.');
-      setRaises([]);
-    } finally {
-      setLoading(false);
-    }
+    const res = await fetch(`/api/raises?date=${date}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const dateRaises = data.raises ?? [];
+    setClientCache(date, dateRaises);
+    return dateRaises;
   }, []);
+
+  const loadRaisesForDate = useCallback(
+    async (date: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const dateRaises = await fetchRaisesForDate(date);
+        setRaises(dateRaises);
+      } catch {
+        setError('Failed to load upgrades. Please try again.');
+        setRaises([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fetchRaisesForDate],
+  );
+
+  const loadRaisesForRange = useCallback(
+    async (start: string, end: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const dates = getWeekdaysInRange(start, end);
+        const allRaises = await Promise.all(dates.map((d) => fetchRaisesForDate(d)));
+        setRaises(
+          allRaises
+            .flat()
+            .sort((a, b) => (a.date === b.date ? a.ticker.localeCompare(b.ticker) : b.date.localeCompare(a.date))),
+        );
+      } catch {
+        setError('Failed to load upgrades. Please try again.');
+        setRaises([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fetchRaisesForDate],
+  );
+
+  const loadRaises = useCallback(async (date: string) => {
+    setActiveRange(null);
+    setRangeDraftStart(null);
+    setRangeDraftEnd(null);
+    setRangeMode(false);
+    await loadRaisesForDate(date);
+  }, [loadRaisesForDate]);
 
   // First-visit detection + initial data load
   useEffect(() => {
@@ -98,12 +154,30 @@ export default function HomePage() {
         if (saved) setInterests(JSON.parse(saved));
       } catch {}
     }
-    loadRaises(TRADING_DAYS[0]);
-  }, [loadRaises]);
+    loadRaisesForDate(TRADING_DAYS[0]);
+  }, [loadRaisesForDate]);
 
   const handleDateSelect = (date: string) => {
     setSelectedDate(date);
     loadRaises(date);
+  };
+
+  const handleRangePick = async (date: string) => {
+    if (!rangeDraftStart || rangeDraftEnd) {
+      setRangeDraftStart(date);
+      setRangeDraftEnd(null);
+      setError(null);
+      return;
+    }
+
+    const start = date < rangeDraftStart ? date : rangeDraftStart;
+    const end = date < rangeDraftStart ? rangeDraftStart : date;
+    setRangeDraftStart(start);
+    setRangeDraftEnd(end);
+    setSelectedDate(end);
+    setActiveRange({ start, end });
+    setRangeMode(false);
+    await loadRaisesForRange(start, end);
   };
 
   const handleOnboardingComplete = (selected: string[]) => {
@@ -122,13 +196,23 @@ export default function HomePage() {
       ? raises
       : raises.filter((r) => r.tags.some((t) => interests.includes(t)));
 
-  const isToday = selectedDate === TRADING_DAYS[0];
+  const isToday = !activeRange && selectedDate === TRADING_DAYS[0];
 
   const dateLabel = new Date(selectedDate + 'T12:00:00Z').toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
   });
+
+  const rangeLabel =
+    activeRange &&
+    `${new Date(`${activeRange.start}T12:00:00Z`).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    })} - ${new Date(`${activeRange.end}T12:00:00Z`).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    })}`;
 
   return (
     <>
@@ -138,37 +222,71 @@ export default function HomePage() {
 
       {/* ── Date scroller ── */}
       <div className="border-b border-white/8 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
-        <div
-          ref={dateBarRef}
-          className="max-w-5xl mx-auto px-4 flex gap-2 overflow-x-auto py-3 scrollbar-hide"
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-        >
-          {TRADING_DAYS.map((d, i) => {
-            const active = d === selectedDate;
-            const label =
-              i === 0
-                ? 'Today'
-                : i === 1
-                ? 'Yesterday'
-                : new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                  });
-
-            return (
+        <div className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <button
+              onClick={() => {
+                setRangeMode((prev) => !prev);
+                setRangeDraftStart(null);
+                setRangeDraftEnd(null);
+                setError(null);
+              }}
+              className={`btn-outline text-sm ${rangeMode ? 'border-brand-green/40 text-brand-green' : ''}`}
+            >
+              {rangeMode ? 'Cancel range' : 'Select range'}
+            </button>
+            {activeRange && (
               <button
-                key={d}
-                onClick={() => handleDateSelect(d)}
-                className={`shrink-0 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  active
-                    ? 'bg-brand-green text-brand-navy'
-                    : 'bg-white/5 text-white/55 hover:text-white hover:bg-white/10 border border-white/10'
-                }`}
+                onClick={() => handleDateSelect(TRADING_DAYS[0])}
+                className="text-sm text-white/55 hover:text-white transition-colors"
               >
-                {label}
+                Clear range
               </button>
-            );
-          })}
+            )}
+            {rangeMode && (
+              <p className="text-xs text-white/50">
+                {rangeDraftStart
+                  ? 'Pick an end date from the chips below.'
+                  : 'Pick a start date from the chips below.'}
+              </p>
+            )}
+          </div>
+
+          <div
+            ref={dateBarRef}
+            className="flex gap-2 overflow-x-auto pb-3 scrollbar-hide"
+            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+          >
+            {TRADING_DAYS.map((d, i) => {
+              const inDraftRange =
+                rangeDraftStart && rangeDraftEnd && d >= rangeDraftStart && d <= rangeDraftEnd;
+              const inActiveRange = activeRange && d >= activeRange.start && d <= activeRange.end;
+              const active = (!activeRange && d === selectedDate) || !!inDraftRange || !!inActiveRange;
+              const label =
+                i === 0
+                  ? 'Today'
+                  : i === 1
+                  ? 'Yesterday'
+                  : new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    });
+
+              return (
+                <button
+                  key={d}
+                  onClick={() => (rangeMode ? handleRangePick(d) : handleDateSelect(d))}
+                  className={`shrink-0 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-brand-green text-brand-navy'
+                      : 'bg-white/5 text-white/55 hover:text-white hover:bg-white/10 border border-white/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -177,7 +295,7 @@ export default function HomePage() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
           <div>
             <h1 className="text-xl font-bold text-white">
-              {isToday ? "Today's PT Upgrades" : `Upgrades — ${dateLabel}`}
+              {activeRange ? `PT Upgrades — ${rangeLabel}` : isToday ? "Today's PT Upgrades" : `Upgrades — ${dateLabel}`}
             </h1>
             {!loading && !error && (
               <p className="text-white/35 text-sm mt-0.5">
@@ -260,6 +378,8 @@ export default function HomePage() {
             message={
               interests.length > 0
                 ? 'No upgrades in your selected sectors'
+                : activeRange
+                ? 'No upgrades in this range'
                 : isToday
                 ? 'No upgrades found today'
                 : 'No upgrades on this date'
@@ -267,6 +387,8 @@ export default function HomePage() {
             subMessage={
               interests.length > 0
                 ? 'Try clearing your sector filters.'
+                : activeRange
+                ? 'Try expanding your date range.'
                 : isToday
                 ? 'Data is scraped at 5:30 AM PST on trading days.'
                 : 'No qualifying PT raises were found for this date.'
