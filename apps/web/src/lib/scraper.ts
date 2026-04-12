@@ -136,7 +136,7 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
   if (firmMatched.length === 0) return [];
 
   // Batch market-cap bucket lookup
-  const tickers = [...new Set(firmMatched.map((i) => i.symbol.toUpperCase()))];
+  const tickers = Array.from(new Set(firmMatched.map((i) => i.symbol.toUpperCase())));
   const bucketMap = await batchGetMarketCapBuckets(tickers);
 
   const raises: PTRaise[] = [];
