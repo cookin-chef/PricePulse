@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import type { PTRaise } from '@pricepulse/shared';
 import { CATEGORIES } from '@pricepulse/shared';
 import Navbar from '@/components/Navbar';
@@ -75,11 +75,9 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [rangeMode, setRangeMode] = useState(false);
-  const [rangeDraftStart, setRangeDraftStart] = useState<string | null>(null);
-  const [rangeDraftEnd, setRangeDraftEnd] = useState<string | null>(null);
+  const [rangeStartIndex, setRangeStartIndex] = useState(0);
+  const [rangeEndIndex, setRangeEndIndex] = useState(0);
   const [activeRange, setActiveRange] = useState<{ start: string; end: string } | null>(null);
-  const dateBarRef = useRef<HTMLDivElement>(null);
 
   const fetchRaisesForDate = useCallback(async (date: string) => {
     const cached = getClientCache(date);
@@ -136,9 +134,8 @@ export default function HomePage() {
 
   const loadRaises = useCallback(async (date: string) => {
     setActiveRange(null);
-    setRangeDraftStart(null);
-    setRangeDraftEnd(null);
-    setRangeMode(false);
+    setRangeStartIndex(TRADING_DAYS.indexOf(date));
+    setRangeEndIndex(TRADING_DAYS.indexOf(date));
     await loadRaisesForDate(date);
   }, [loadRaisesForDate]);
 
@@ -162,21 +159,24 @@ export default function HomePage() {
     loadRaises(date);
   };
 
-  const handleRangePick = async (date: string) => {
-    if (!rangeDraftStart || rangeDraftEnd) {
-      setRangeDraftStart(date);
-      setRangeDraftEnd(null);
-      setError(null);
+  const handleClearRange = () => {
+    handleDateSelect(TRADING_DAYS[0]);
+  };
+
+  const handleRangeRefresh = async () => {
+    setError(null);
+    const olderIndex = Math.max(rangeStartIndex, rangeEndIndex);
+    const newerIndex = Math.min(rangeStartIndex, rangeEndIndex);
+    const start = TRADING_DAYS[olderIndex];
+    const end = TRADING_DAYS[newerIndex];
+
+    if (!start || !end) {
+      setError('Please pick a valid range in the last 30 trading days.');
       return;
     }
 
-    const start = date < rangeDraftStart ? date : rangeDraftStart;
-    const end = date < rangeDraftStart ? rangeDraftStart : date;
-    setRangeDraftStart(start);
-    setRangeDraftEnd(end);
     setSelectedDate(end);
     setActiveRange({ start, end });
-    setRangeMode(false);
     await loadRaisesForRange(start, end);
   };
 
@@ -220,72 +220,58 @@ export default function HomePage() {
 
       <Navbar />
 
-      {/* ── Date scroller ── */}
+      {/* ── Date range controls ── */}
       <div className="border-b border-white/8 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
         <div className="max-w-5xl mx-auto px-4 pt-3">
           <div className="flex flex-wrap items-center gap-2 mb-3">
-            <button
-              onClick={() => {
-                setRangeMode((prev) => !prev);
-                setRangeDraftStart(null);
-                setRangeDraftEnd(null);
-                setError(null);
-              }}
-              className={`btn-outline text-sm ${rangeMode ? 'border-brand-green/40 text-brand-green' : ''}`}
-            >
-              {rangeMode ? 'Cancel range' : 'Select range'}
+            <div className="flex-1 min-w-[280px]">
+              <div className="text-xs text-white/60 mb-1">
+                Time range (last 30 trading days):{' '}
+                <span className="text-white/80">
+                  {new Date(`${TRADING_DAYS[Math.max(rangeStartIndex, rangeEndIndex)]}T12:00:00Z`).toLocaleDateString(
+                    'en-US',
+                    { month: 'short', day: 'numeric' },
+                  )}{' '}
+                  →{' '}
+                  {new Date(`${TRADING_DAYS[Math.min(rangeStartIndex, rangeEndIndex)]}T12:00:00Z`).toLocaleDateString(
+                    'en-US',
+                    { month: 'short', day: 'numeric' },
+                  )}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={TRADING_DAYS.length - 1}
+                  value={rangeStartIndex}
+                  onChange={(e) => setRangeStartIndex(Number(e.target.value))}
+                  className="w-full accent-brand-green"
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={TRADING_DAYS.length - 1}
+                  value={rangeEndIndex}
+                  onChange={(e) => setRangeEndIndex(Number(e.target.value))}
+                  className="w-full accent-brand-green"
+                />
+              </div>
+            </div>
+            <button onClick={handleRangeRefresh} className="btn-outline text-sm">
+              Refresh
+            </button>
+            <button onClick={() => handleDateSelect(TRADING_DAYS[0])} className="btn-outline text-sm">
+              Today
             </button>
             {activeRange && (
               <button
-                onClick={() => handleDateSelect(TRADING_DAYS[0])}
+                onClick={handleClearRange}
                 className="text-sm text-white/55 hover:text-white transition-colors"
               >
                 Clear range
               </button>
             )}
-            {rangeMode && (
-              <p className="text-xs text-white/50">
-                {rangeDraftStart
-                  ? 'Pick an end date from the chips below.'
-                  : 'Pick a start date from the chips below.'}
-              </p>
-            )}
-          </div>
-
-          <div
-            ref={dateBarRef}
-            className="flex gap-2 overflow-x-auto pb-3 scrollbar-hide"
-            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-          >
-            {TRADING_DAYS.map((d, i) => {
-              const inDraftRange =
-                rangeDraftStart && rangeDraftEnd && d >= rangeDraftStart && d <= rangeDraftEnd;
-              const inActiveRange = activeRange && d >= activeRange.start && d <= activeRange.end;
-              const active = (!activeRange && d === selectedDate) || !!inDraftRange || !!inActiveRange;
-              const label =
-                i === 0
-                  ? 'Today'
-                  : i === 1
-                  ? 'Yesterday'
-                  : new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                    });
-
-              return (
-                <button
-                  key={d}
-                  onClick={() => (rangeMode ? handleRangePick(d) : handleDateSelect(d))}
-                  className={`shrink-0 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-brand-green text-brand-navy'
-                      : 'bg-white/5 text-white/55 hover:text-white hover:bg-white/10 border border-white/10'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
           </div>
         </div>
       </div>
