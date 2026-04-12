@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import type { PTRaise } from '@pricepulse/shared';
 import { CATEGORIES } from '@pricepulse/shared';
 import Navbar from '@/components/Navbar';
@@ -11,11 +11,7 @@ import InterestPicker from '@/components/InterestPicker';
 import EmptyState from '@/components/EmptyState';
 
 const CACHE_KEY_PREFIX = 'pp_upgrades_';
-const CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours
-
-function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const CACHE_TTL = 6 * 60 * 60 * 1000;
 
 function getClientCache(date: string): PTRaise[] | null {
   try {
@@ -38,22 +34,33 @@ function setClientCache(date: string, raises: PTRaise[]): void {
       `${CACHE_KEY_PREFIX}${date}`,
       JSON.stringify({ raises, fetched_at: Date.now() }),
     );
-  } catch {
-    // localStorage can be full — ignore
-  }
+  } catch {}
 }
+
+/** Last N trading days (Mon–Fri), most recent first. */
+function recentTradingDays(n: number): string[] {
+  const days: string[] = [];
+  const cursor = new Date();
+  while (days.length < n) {
+    const day = cursor.getDay();
+    if (day >= 1 && day <= 5) days.push(cursor.toISOString().slice(0, 10));
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return days;
+}
+
+const TRADING_DAYS = recentTradingDays(30);
 
 export default function HomePage() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [interests, setInterests] = useState<string[]>([]);
+  const [selectedDate, setSelectedDate] = useState(TRADING_DAYS[0]);
   const [raises, setRaises] = useState<PTRaise[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
+  const dateBarRef = useRef<HTMLDivElement>(null);
 
-  const today = todayStr();
-
-  // Load raises from cache or API
   const loadRaises = useCallback(async (date: string) => {
     setLoading(true);
     setError(null);
@@ -71,7 +78,7 @@ export default function HomePage() {
       const data = await res.json();
       setRaises(data.raises ?? []);
       setClientCache(date, data.raises ?? []);
-    } catch (e) {
+    } catch {
       setError('Failed to load upgrades. Please try again.');
       setRaises([]);
     } finally {
@@ -79,7 +86,7 @@ export default function HomePage() {
     }
   }, []);
 
-  // First-visit detection
+  // First-visit detection + initial data load
   useEffect(() => {
     const visited = localStorage.getItem('pp_visited');
     if (!visited) {
@@ -89,12 +96,15 @@ export default function HomePage() {
       try {
         const saved = localStorage.getItem('pp_interests');
         if (saved) setInterests(JSON.parse(saved));
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
-    loadRaises(today);
-  }, [loadRaises, today]);
+    loadRaises(TRADING_DAYS[0]);
+  }, [loadRaises]);
+
+  const handleDateSelect = (date: string) => {
+    setSelectedDate(date);
+    loadRaises(date);
+  };
 
   const handleOnboardingComplete = (selected: string[]) => {
     setInterests(selected);
@@ -107,14 +117,14 @@ export default function HomePage() {
     localStorage.setItem('pp_interests', JSON.stringify(ids));
   };
 
-  // Filter raises by interests
   const filtered =
     interests.length === 0
       ? raises
       : raises.filter((r) => r.tags.some((t) => interests.includes(t)));
 
-  // Format today's date nicely
-  const dateLabel = new Date(today + 'T12:00:00Z').toLocaleDateString('en-US', {
+  const isToday = selectedDate === TRADING_DAYS[0];
+
+  const dateLabel = new Date(selectedDate + 'T12:00:00Z').toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -126,45 +136,81 @@ export default function HomePage() {
 
       <Navbar />
 
-      <main className="max-w-5xl mx-auto px-4 py-8">
+      {/* ── Date scroller ── */}
+      <div className="border-b border-white/8 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
+        <div
+          ref={dateBarRef}
+          className="max-w-5xl mx-auto px-4 flex gap-2 overflow-x-auto py-3 scrollbar-hide"
+          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+        >
+          {TRADING_DAYS.map((d, i) => {
+            const active = d === selectedDate;
+            const label =
+              i === 0
+                ? 'Today'
+                : i === 1
+                ? 'Yesterday'
+                : new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                  });
+
+            return (
+              <button
+                key={d}
+                onClick={() => handleDateSelect(d)}
+                className={`shrink-0 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-brand-green text-brand-navy'
+                    : 'bg-white/5 text-white/55 hover:text-white hover:bg-white/10 border border-white/10'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <main className="max-w-5xl mx-auto px-4 py-6">
         {/* Page header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
           <div>
-            <h1 className="text-2xl font-bold text-white">Today&apos;s PT Upgrades</h1>
-            <p className="text-white/40 text-sm mt-0.5">{dateLabel}</p>
+            <h1 className="text-xl font-bold text-white">
+              {isToday ? "Today's PT Upgrades" : `Upgrades — ${dateLabel}`}
+            </h1>
+            {!loading && !error && (
+              <p className="text-white/35 text-sm mt-0.5">
+                {filtered.length} upgrade{filtered.length !== 1 ? 's' : ''}
+                {interests.length > 0 ? ` in ${interests.length} sector${interests.length !== 1 ? 's' : ''}` : ''}
+              </p>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {raises.length > 0 && (
-              <span className="badge bg-brand-green/20 text-brand-green">
-                {filtered.length} upgrade{filtered.length !== 1 ? 's' : ''}
+          <button
+            onClick={() => setFilterOpen(!filterOpen)}
+            className={`btn-outline text-sm flex items-center gap-1.5 self-start sm:self-auto ${
+              interests.length > 0 ? 'border-brand-green/40 text-brand-green' : ''
+            }`}
+          >
+            <span>Sectors</span>
+            {interests.length > 0 && (
+              <span className="bg-brand-green text-brand-navy text-xs font-bold px-1.5 py-0.5 rounded-full">
+                {interests.length}
               </span>
             )}
-            <button
-              onClick={() => setFilterOpen(!filterOpen)}
-              className={`btn-outline text-sm flex items-center gap-1.5 ${
-                interests.length > 0 ? 'border-brand-green/40 text-brand-green' : ''
-              }`}
-            >
-              <span>Filters</span>
-              {interests.length > 0 && (
-                <span className="bg-brand-green text-brand-navy text-xs font-bold px-1.5 py-0.5 rounded-full">
-                  {interests.length}
-                </span>
-              )}
-            </button>
-          </div>
+          </button>
         </div>
 
-        {/* Interest filter panel */}
+        {/* Sector filter panel */}
         {filterOpen && (
-          <div className="mb-6 p-4 bg-white/5 border border-white/10 rounded-xl animate-fade-in">
+          <div className="mb-5 p-4 bg-white/5 border border-white/10 rounded-xl animate-fade-in">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-sm font-semibold text-white/70">Filter by sector</p>
+              <p className="text-sm font-semibold text-white/60">Filter by sector</p>
               {interests.length > 0 && (
                 <button
                   onClick={() => handleInterestChange([])}
-                  className="text-xs text-white/40 hover:text-white transition-colors"
+                  className="text-xs text-white/35 hover:text-white transition-colors"
                 >
                   Clear all
                 </button>
@@ -174,16 +220,16 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Active interest tags */}
+        {/* Active sector chips */}
         {!filterOpen && interests.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mb-5">
+          <div className="flex flex-wrap gap-1.5 mb-4">
             {interests.map((id) => {
               const cat = CATEGORIES.find((c) => c.id === id);
               return cat ? (
                 <button
                   key={id}
                   onClick={() => handleInterestChange(interests.filter((i) => i !== id))}
-                  className="badge bg-brand-green/15 text-brand-green hover:bg-red-500/20 hover:text-red-400 transition-colors cursor-pointer"
+                  className="badge bg-brand-green/15 text-brand-green hover:bg-red-500/20 hover:text-red-400 transition-colors"
                 >
                   {cat.icon} {cat.label} ×
                 </button>
@@ -192,15 +238,11 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Content */}
+        {/* Feed */}
         {loading ? (
           <div className="grid gap-3">
             {[...Array(5)].map((_, i) => (
-              <div
-                key={i}
-                className="card animate-pulse"
-                style={{ animationDelay: `${i * 80}ms` }}
-              >
+              <div key={i} className="card animate-pulse" style={{ animationDelay: `${i * 60}ms` }}>
                 <div className="flex justify-between">
                   <div className="space-y-2">
                     <div className="h-4 w-24 bg-white/10 rounded" />
@@ -217,13 +259,17 @@ export default function HomePage() {
           <EmptyState
             message={
               interests.length > 0
-                ? 'No upgrades in your selected sectors today'
-                : 'No upgrades found today'
+                ? 'No upgrades in your selected sectors'
+                : isToday
+                ? 'No upgrades found today'
+                : 'No upgrades on this date'
             }
             subMessage={
               interests.length > 0
-                ? 'Try adjusting your sector filters or check back after market open.'
-                : 'Analyst PT data is scraped at 5:30 AM PST on trading days.'
+                ? 'Try clearing your sector filters.'
+                : isToday
+                ? 'Data is scraped at 5:30 AM PST on trading days.'
+                : 'No qualifying PT raises were found for this date.'
             }
           />
         ) : (
