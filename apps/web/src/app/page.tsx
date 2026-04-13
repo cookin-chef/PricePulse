@@ -13,6 +13,10 @@ import EmptyState from '@/components/EmptyState';
 const CACHE_KEY_PREFIX = 'pp_upgrades_';
 const CACHE_TTL = 6 * 60 * 60 * 1000;
 
+function todayStr(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 function getClientCache(date: string): PTRaise[] | null {
   try {
     const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${date}`);
@@ -43,19 +47,18 @@ function clearClientCache(date: string): void {
   } catch {}
 }
 
-/** Last N trading days (Mon–Fri), most recent first. */
-function recentTradingDays(n: number): string[] {
+/** All trading days (Mon–Fri) between start and end, newest first. */
+function tradingDaysBetween(start: string, end: string): string[] {
   const days: string[] = [];
-  const cursor = new Date();
-  while (days.length < n) {
-    const day = cursor.getDay();
+  const cursor = new Date(`${end}T12:00:00Z`);
+  const startTime = new Date(`${start}T12:00:00Z`).getTime();
+  while (cursor.getTime() >= startTime) {
+    const day = cursor.getUTCDay();
     if (day >= 1 && day <= 5) days.push(cursor.toISOString().slice(0, 10));
-    cursor.setDate(cursor.getDate() - 1);
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
   return days;
 }
-
-const TRADING_DAYS = recentTradingDays(30);
 
 function fmtDate(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
@@ -71,10 +74,9 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  // Single slider: 0 = today only, N = last (N+1) trading days
-  const [lookbackIndex, setLookbackIndex] = useState(0);
+  const [startDate, setStartDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState(todayStr);
 
-  // Fetch one date, optionally bypassing cache
   const fetchDate = useCallback(async (date: string, skipCache = false): Promise<PTRaise[]> => {
     if (!skipCache) {
       const cached = getClientCache(date);
@@ -88,13 +90,12 @@ export default function HomePage() {
     return result;
   }, []);
 
-  // Load all dates in the current lookback window
   const loadRange = useCallback(
-    async (index: number, skipCache = false) => {
+    async (start: string, end: string, skipCache = false) => {
       setLoading(true);
       setError(null);
       try {
-        const dates = TRADING_DAYS.slice(0, index + 1); // [today, ..., oldest]
+        const dates = tradingDaysBetween(start, end);
         if (skipCache) dates.forEach(clearClientCache);
 
         const allRaises = await Promise.all(dates.map((d) => fetchDate(d, skipCache)));
@@ -114,7 +115,6 @@ export default function HomePage() {
     [fetchDate],
   );
 
-  // First-visit detection + initial load (today only)
   useEffect(() => {
     const visited = localStorage.getItem('pp_visited');
     if (!visited) {
@@ -126,19 +126,29 @@ export default function HomePage() {
         if (saved) setInterests(JSON.parse(saved));
       } catch {}
     }
-    loadRange(0);
+    const today = todayStr();
+    setStartDate(today);
+    setEndDate(today);
+    loadRange(today, today);
   }, [loadRange]);
 
-  const handleSliderChange = (index: number) => {
-    setLookbackIndex(index);
-    loadRange(index);
+  const handleStartChange = (val: string) => {
+    setStartDate(val);
+    if (val <= endDate) loadRange(val, endDate);
   };
 
-  const handleRefresh = () => loadRange(lookbackIndex, true);
+  const handleEndChange = (val: string) => {
+    setEndDate(val);
+    if (startDate <= val) loadRange(startDate, val);
+  };
+
+  const handleRefresh = () => loadRange(startDate, endDate, true);
 
   const handleToday = () => {
-    setLookbackIndex(0);
-    loadRange(0, true);
+    const today = todayStr();
+    setStartDate(today);
+    setEndDate(today);
+    loadRange(today, today, true);
   };
 
   const handleOnboardingComplete = (selected: string[]) => {
@@ -157,17 +167,14 @@ export default function HomePage() {
       ? raises
       : raises.filter((r) => r.tags.some((t) => interests.includes(t)));
 
-  const isToday = lookbackIndex === 0;
-  const oldestDate = TRADING_DAYS[lookbackIndex];
-  const newestDate = TRADING_DAYS[0];
+  const today = todayStr();
+  const isToday = startDate === today && endDate === today;
 
   const headingLabel = isToday
     ? "Today's PT Upgrades"
-    : `PT Upgrades — ${fmtDate(oldestDate)} → ${fmtDate(newestDate)}`;
-
-  const sliderLabel = isToday
-    ? `Today (${fmtDate(newestDate)})`
-    : `${fmtDate(oldestDate)} → ${fmtDate(newestDate)} (${lookbackIndex + 1} days)`;
+    : startDate === endDate
+    ? `PT Upgrades — ${fmtDate(startDate)}`
+    : `PT Upgrades — ${fmtDate(startDate)} → ${fmtDate(endDate)}`;
 
   return (
     <>
@@ -178,20 +185,26 @@ export default function HomePage() {
       {/* ── Date range controls ── */}
       <div className="border-b border-white/10 bg-brand-navy/80 backdrop-blur sticky top-14 z-40">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
-          {/* Single slider */}
-          <div className="flex-1 min-w-[200px]">
-            <p className="text-xs text-white/50 mb-1.5">{sliderLabel}</p>
+          <div className="flex items-center gap-2 flex-wrap flex-1">
+            <span className="text-xs text-white/50 shrink-0">From</span>
             <input
-              type="range"
-              min={0}
-              max={TRADING_DAYS.length - 1}
-              value={lookbackIndex}
-              onChange={(e) => handleSliderChange(Number(e.target.value))}
-              className="w-full accent-brand-green cursor-pointer"
+              type="date"
+              value={startDate}
+              max={endDate}
+              onChange={(e) => handleStartChange(e.target.value)}
+              className="bg-white/10 border border-white/20 rounded px-3 py-1.5 text-sm text-white outline-none focus:border-brand-green/60 cursor-pointer"
+            />
+            <span className="text-xs text-white/50 shrink-0">to</span>
+            <input
+              type="date"
+              value={endDate}
+              min={startDate}
+              max={today}
+              onChange={(e) => handleEndChange(e.target.value)}
+              className="bg-white/10 border border-white/20 rounded px-3 py-1.5 text-sm text-white outline-none focus:border-brand-green/60 cursor-pointer"
             />
           </div>
 
-          {/* Actions */}
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={handleRefresh} disabled={loading} className="btn-outline text-sm disabled:opacity-40">
               Refresh
@@ -301,8 +314,8 @@ export default function HomePage() {
               interests.length > 0
                 ? 'Try clearing your sector filters.'
                 : isToday
-                ? 'Data is scraped at 5:30 AM PST on trading days.'
-                : 'Try expanding the slider to cover more days.'
+                ? 'Check back after market open.'
+                : 'Try expanding your date range.'
             }
           />
         ) : (

@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     results.fmp = { error: 'FMP_API_KEY env var not set' };
   } else {
     try {
-      const url = `https://financialmodelingprep.com/api/v4/price-target-rss-feed?page=0&apikey=${apiKey}`;
+      const url = `https://financialmodelingprep.com/stable/price-target-latest-news?page=0&apikey=${apiKey}`;
       const res = await fetch(url, {
         signal: AbortSignal.timeout(10000),
         next: { revalidate: 0 },

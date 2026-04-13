@@ -42,7 +42,7 @@ function parseRating(title: string): string | null {
 
 /** Fetch one page from the FMP price-target RSS feed. Returns empty array on error. */
 async function fetchFMPPage(apiKey: string, page: number): Promise<FMPPriceTarget[]> {
-  const url = `https://financialmodelingprep.com/api/v4/price-target-rss-feed?page=${page}&apikey=${apiKey}`;
+  const url = `https://financialmodelingprep.com/stable/price-target-latest-news?page=${page}&apikey=${apiKey}`;
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(10000),
