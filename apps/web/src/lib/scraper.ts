@@ -145,6 +145,7 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
     const info = infoMap.get(ticker);
     const companyName = info?.name ?? ticker;
     const bucket = info?.bucket ?? null;
+    const sector = info?.sector ?? null;
 
     raises.push({
       ticker,
@@ -156,9 +157,9 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
       pct_change,
       rating: parseRating(item.newsTitle),
       market_cap_b: null,
-      bucket: bucket ?? firmConfig.bucket, // fall back to firm's designated bucket
-      sector: null,
-      tags: matchCategories(companyName, null),
+      bucket: bucket ?? firmConfig.bucket,
+      sector,
+      tags: matchCategories(companyName, sector),
       date,
       source_url: item.newsURL,
     });

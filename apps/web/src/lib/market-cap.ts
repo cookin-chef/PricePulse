@@ -3,6 +3,7 @@ import type { MarketCapBucket } from '@pricepulse/shared';
 export interface CompanyInfo {
   bucket: MarketCapBucket;
   name: string | null;
+  sector: string | null;
 }
 
 interface CacheEntry {
@@ -25,10 +26,10 @@ async function getCompanyInfo(ticker: string): Promise<CompanyInfo> {
   const cached = cache.get(ticker);
   if (cached && now < cached.expires) return cached.info;
 
-  const fallback: CompanyInfo = { bucket: null, name: null };
+  const fallback: CompanyInfo = { bucket: null, name: null, sector: null };
 
   try {
-    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=price`;
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=price%2CsummaryProfile`;
     const res = await fetch(url, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
       signal: AbortSignal.timeout(5000),
@@ -41,9 +42,13 @@ async function getCompanyInfo(ticker: string): Promise<CompanyInfo> {
     }
 
     const data = await res.json();
-    const price = data?.quoteSummary?.result?.[0]?.price;
+    const result = data?.quoteSummary?.result?.[0];
+    const price = result?.price;
+    const profile = result?.summaryProfile;
+
     const marketCap: number | undefined = price?.marketCap?.raw;
     const name: string | null = price?.shortName ?? price?.longName ?? null;
+    const sector: string | null = profile?.sector ?? price?.sector ?? null;
 
     let bucket: MarketCapBucket = null;
     if (marketCap != null) {
@@ -52,7 +57,7 @@ async function getCompanyInfo(ticker: string): Promise<CompanyInfo> {
       else if (marketCap < 10_000_000_000) bucket = 3;
     }
 
-    const info: CompanyInfo = { bucket, name };
+    const info: CompanyInfo = { bucket, name, sector };
     cache.set(ticker, { info, expires: now + TTL_MS });
     return info;
   } catch {
