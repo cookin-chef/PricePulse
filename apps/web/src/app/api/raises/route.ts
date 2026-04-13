@@ -15,9 +15,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid date format. Use YYYY-MM-DD.' }, { status: 400 });
   }
 
+  if (!process.env.FMP_API_KEY) {
+    return NextResponse.json(
+      { raises: [], date, count: 0, error: 'FMP_API_KEY is not configured on the server.' },
+      { headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } },
+    );
+  }
+
   let raises = getCachedRaises(date);
 
-  // Run scraper for any weekday that has no cached data (not just today)
   if (!raises && isWeekday(date)) {
     raises = await runScraper(date);
     setCachedRaises(date, raises);

@@ -1,74 +1,87 @@
 import type { MarketCapBucket } from '@pricepulse/shared';
 
-interface CacheEntry {
+export interface CompanyInfo {
   bucket: MarketCapBucket;
+  name: string | null;
+}
+
+interface CacheEntry {
+  info: CompanyInfo;
   expires: number;
 }
 
-const mcCache = new Map<string, CacheEntry>();
+const cache = new Map<string, CacheEntry>();
 const TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
 /**
- * Look up a ticker's market cap bucket via Yahoo Finance.
- * Returns 1/2/3 for sub-$2B / $2-5B / $5-10B, or null if >=10B or on error.
- * Results are cached server-side for 6 hours.
+ * Look up a ticker's market cap bucket + company name via Yahoo Finance.
+ * Uses the `price` module which provides both marketCap and shortName.
  */
-export async function getMarketCapBucket(ticker: string): Promise<MarketCapBucket> {
+async function getCompanyInfo(ticker: string): Promise<CompanyInfo> {
   const now = Date.now();
-  const cached = mcCache.get(ticker);
-  if (cached && now < cached.expires) return cached.bucket;
+  const cached = cache.get(ticker);
+  if (cached && now < cached.expires) return cached.info;
+
+  const fallback: CompanyInfo = { bucket: null, name: null };
 
   try {
-    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=summaryDetail`;
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=price`;
     const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        Accept: 'application/json',
-      },
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
       signal: AbortSignal.timeout(5000),
       next: { revalidate: 0 },
     });
 
     if (!res.ok) {
-      mcCache.set(ticker, { bucket: null, expires: now + TTL_MS });
-      return null;
+      cache.set(ticker, { info: fallback, expires: now + TTL_MS });
+      return fallback;
     }
 
     const data = await res.json();
-    const marketCap: number | undefined =
-      data?.quoteSummary?.result?.[0]?.summaryDetail?.marketCap?.raw;
+    const price = data?.quoteSummary?.result?.[0]?.price;
+    const marketCap: number | undefined = price?.marketCap?.raw;
+    const name: string | null = price?.shortName ?? price?.longName ?? null;
 
     let bucket: MarketCapBucket = null;
     if (marketCap != null) {
       if (marketCap < 2_000_000_000) bucket = 1;
       else if (marketCap < 5_000_000_000) bucket = 2;
       else if (marketCap < 10_000_000_000) bucket = 3;
-      // >= $10B → null (ignored per spec)
     }
 
-    mcCache.set(ticker, { bucket, expires: now + TTL_MS });
-    return bucket;
+    const info: CompanyInfo = { bucket, name };
+    cache.set(ticker, { info, expires: now + TTL_MS });
+    return info;
   } catch {
-    // Network error or timeout — skip gracefully, don't cache to allow retry
-    return null;
+    return fallback;
   }
 }
 
-/**
- * Batch market cap lookups with max 5 concurrent requests.
- */
-export async function batchGetMarketCapBuckets(
+/** Batch company info lookups with max 5 concurrent requests. */
+export async function batchGetCompanyInfo(
   tickers: string[],
-): Promise<Map<string, MarketCapBucket>> {
-  const results = new Map<string, MarketCapBucket>();
+): Promise<Map<string, CompanyInfo>> {
+  const results = new Map<string, CompanyInfo>();
   const CONCURRENCY = 5;
 
   for (let i = 0; i < tickers.length; i += CONCURRENCY) {
     const batch = tickers.slice(i, i + CONCURRENCY);
-    const buckets = await Promise.all(batch.map((t) => getMarketCapBucket(t)));
-    batch.forEach((ticker, j) => results.set(ticker, buckets[j]));
+    const infos = await Promise.all(batch.map((t) => getCompanyInfo(t)));
+    batch.forEach((ticker, j) => results.set(ticker, infos[j]));
   }
 
   return results;
+}
+
+// Keep backward compat for anything that still imports this
+export async function batchGetMarketCapBuckets(
+  tickers: string[],
+): Promise<Map<string, MarketCapBucket>> {
+  const infoMap = await batchGetCompanyInfo(tickers);
+  const result = new Map<string, MarketCapBucket>();
+  infoMap.forEach((info, ticker) => result.set(ticker, info.bucket));
+  return result;
 }

@@ -1,22 +1,21 @@
 import type { PTRaise } from '@pricepulse/shared';
 import { normalizeFirmName, matchCategories } from '@pricepulse/shared';
-import { batchGetMarketCapBuckets } from './market-cap';
+import { batchGetCompanyInfo } from './market-cap';
 
 // ---------------------------------------------------------------------------
 // FMP API types
 // ---------------------------------------------------------------------------
 
-interface FMPPriceTarget {
+interface FMPItem {
   symbol: string;
   publishedDate: string; // "YYYY-MM-DD HH:MM:SS"
   newsURL: string;
   newsTitle: string;
   analystName: string;
   priceTarget: number;
-  adjPriceTarget: number;
-  priceWhenPosted: number;
-  newsPublisher: string;
-  newsBaseURL: string;
+  adjPriceTarget?: number;
+  priceWhenPosted?: number;
+  newsPublisher?: string;
   analystCompany: string;
 }
 
@@ -40,8 +39,8 @@ function parseRating(title: string): string | null {
   return m ? m[1] : null;
 }
 
-/** Fetch one page from the FMP price-target RSS feed. Returns empty array on error. */
-async function fetchFMPPage(apiKey: string, page: number): Promise<FMPPriceTarget[]> {
+/** Fetch one page from FMP. Returns empty array on error. */
+async function fetchFMPPage(apiKey: string, page: number): Promise<FMPItem[]> {
   const url = `https://financialmodelingprep.com/stable/price-target-latest-news?page=${page}&apikey=${apiKey}`;
   try {
     const res = await fetch(url, {
@@ -49,24 +48,19 @@ async function fetchFMPPage(apiKey: string, page: number): Promise<FMPPriceTarge
       next: { revalidate: 0 },
     });
     if (!res.ok) {
-      console.warn(`[scraper] FMP page ${page} returned HTTP ${res.status}`);
+      console.warn(`[scraper] FMP page ${page} HTTP ${res.status}`);
       return [];
     }
     const data = await res.json();
     if (!Array.isArray(data)) {
-      console.warn(`[scraper] FMP page ${page} returned non-array:`, typeof data);
+      console.warn(`[scraper] FMP page ${page} non-array response`);
       return [];
     }
-    return data as FMPPriceTarget[];
+    return data as FMPItem[];
   } catch (e) {
-    console.warn(`[scraper] FMP page ${page} fetch error:`, e);
+    console.warn(`[scraper] FMP page ${page} error:`, e);
     return [];
   }
-}
-
-/** Extract YYYY-MM-DD from "YYYY-MM-DD HH:MM:SS" or ISO string */
-function extractDate(publishedDate: string): string {
-  return publishedDate.slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------
@@ -76,50 +70,42 @@ function extractDate(publishedDate: string): string {
 export async function runScraper(date: string): Promise<PTRaise[]> {
   const apiKey = process.env.FMP_API_KEY;
   if (!apiKey) {
-    console.error('[scraper] FMP_API_KEY environment variable is not set');
+    console.error('[scraper] FMP_API_KEY not set');
     return [];
   }
 
-  console.log(`[scraper] Running FMP scraper for ${date}`);
+  console.log(`[scraper] Running for ${date}`);
 
-  // Paginate FMP results (newest first) until we go past our target date.
-  // Typically 50–100 entries/page; we allow up to 20 pages (safety limit).
+  // Paginate newest-first until we've gone past the target date
   const MAX_PAGES = 20;
-  const allMatching: FMPPriceTarget[] = [];
+  const matching: FMPItem[] = [];
 
   for (let page = 0; page < MAX_PAGES; page++) {
     const items = await fetchFMPPage(apiKey, page);
     if (items.length === 0) break;
 
-    let foundAny = false;
-    let allOlder = true;
+    let passedDate = true;
 
     for (const item of items) {
-      const itemDate = extractDate(item.publishedDate);
+      const itemDate = item.publishedDate?.slice(0, 10) ?? '';
       if (itemDate === date) {
-        foundAny = true;
-        allOlder = false;
-        allMatching.push(item);
+        matching.push(item);
+        passedDate = false;
       } else if (itemDate > date) {
-        // Item is newer than target date — keep paginating
-        allOlder = false;
+        passedDate = false; // newer, keep paginating
       }
-      // itemDate < date means older — still check rest of page
+      // older than date: leave passedDate = true
     }
 
-    // If every item on this page is older than target date, we've gone past it
-    if (allOlder && !foundAny) break;
-
-    // If we didn't find anything and items are already all ≥ date, keep going
-    // (we might be on a day with heavy volume and haven't reached date yet)
+    if (passedDate) break; // every item on this page is older than target date
   }
 
-  console.log(`[scraper] ${allMatching.length} FMP items on ${date}`);
+  console.log(`[scraper] ${matching.length} FMP items on ${date}`);
 
   // Deduplicate by ticker + firm
   const seen = new Set<string>();
-  const candidates: FMPPriceTarget[] = [];
-  for (const item of allMatching) {
+  const candidates: FMPItem[] = [];
+  for (const item of matching) {
     const key = `${item.symbol.toUpperCase()}:${item.analystCompany}`;
     if (!seen.has(key)) {
       seen.add(key);
@@ -127,44 +113,38 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
     }
   }
 
-  console.log(`[scraper] ${candidates.length} unique candidates after dedup`);
-
   // Filter to our watched firms
   const firmMatched = candidates.filter((item) => normalizeFirmName(item.analystCompany) !== null);
-  console.log(`[scraper] ${firmMatched.length} candidates from watched firms`);
+  console.log(`[scraper] ${firmMatched.length} from watched firms`);
 
   if (firmMatched.length === 0) return [];
 
-  // Batch market-cap bucket lookup
+  // Batch company info (name + market cap) from Yahoo Finance
   const tickers = Array.from(new Set(firmMatched.map((i) => i.symbol.toUpperCase())));
-  const bucketMap = await batchGetMarketCapBuckets(tickers);
+  const infoMap = await batchGetCompanyInfo(tickers);
 
   const raises: PTRaise[] = [];
 
   for (const item of firmMatched) {
     const ticker = item.symbol.toUpperCase();
-    const firmConfig = normalizeFirmName(item.analystCompany);
-    if (!firmConfig) continue;
-
-    const bucket = bucketMap.get(ticker);
-    if (!bucket) continue; // market cap out of range (>$10B) or lookup failed
-
-    // Firm bucket must match stock's market-cap bucket
-    if (firmConfig.bucket !== bucket) continue;
+    const firmConfig = normalizeFirmName(item.analystCompany)!;
 
     const new_pt = item.priceTarget;
     if (!new_pt || new_pt <= 0) continue;
 
     const old_pt = parseOldPT(item.newsTitle);
+
+    // Skip if this is a cut (new PT lower than old)
+    if (old_pt !== null && new_pt <= old_pt) continue;
+
     const pct_change =
       old_pt != null && old_pt > 0
         ? Math.round(((new_pt - old_pt) / old_pt) * 1000) / 10
         : null;
 
-    // Only include genuine raises (new > old, or no old PT found)
-    if (old_pt !== null && new_pt <= old_pt) continue;
-
-    const companyName = ticker; // FMP doesn't return company name in this endpoint
+    const info = infoMap.get(ticker);
+    const companyName = info?.name ?? ticker;
+    const bucket = info?.bucket ?? null;
 
     raises.push({
       ticker,
@@ -176,7 +156,7 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
       pct_change,
       rating: parseRating(item.newsTitle),
       market_cap_b: null,
-      bucket,
+      bucket: bucket ?? firmConfig.bucket, // fall back to firm's designated bucket
       sector: null,
       tags: matchCategories(companyName, null),
       date,
@@ -185,6 +165,6 @@ export async function runScraper(date: string): Promise<PTRaise[]> {
   }
 
   raises.sort((a, b) => (b.pct_change ?? 0) - (a.pct_change ?? 0));
-  console.log(`[scraper] ${raises.length} validated raises`);
+  console.log(`[scraper] ${raises.length} raises`);
   return raises;
 }
